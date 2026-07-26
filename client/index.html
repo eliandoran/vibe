@@ -5,6 +5,13 @@
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>vibe</title>
         <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌀</text></svg>" />
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+        <meta name="theme-color" content="#101014" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+        <meta name="apple-mobile-web-app-title" content="vibe" />
         <script>
             (function () {
                 var stored = localStorage.getItem("theme");
@@ -12,6 +19,9 @@
                     ? stored
                     : (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
                 document.documentElement.setAttribute("data-theme", theme);
+                // Hardcoded because styles.css hasn't loaded yet at this point (it's
+                // imported from the JS module, which runs after this inline script).
+                document.querySelector('meta[name="theme-color"]').setAttribute("content", theme === "light" ? "#f7f7f9" : "#101014");
             })();
         </script>
     </head>

@@ -267,6 +267,8 @@ export function App() {
         const next = theme === "light" ? "dark" : "light";
         document.documentElement.setAttribute("data-theme", next);
         localStorage.setItem("theme", next);
+        const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+        document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bg);
         setTheme(next);
     }, [theme]);
 
