@@ -492,7 +492,7 @@ export function App() {
                             <p>Chat with Claude Code about the workspace repo. It can read, edit, run — no questions asked.</p>
                         </div>
                     )}
-                    {messages.map((m, i) => <MessageView key={i} message={m} />)}
+                    {messages.map((m, i) => <MessageView key={i} message={m} workspaceRoot={workspace} />)}
                 </div>
                 <footer class="input-bar">
                     <textarea
@@ -818,7 +818,7 @@ function ChatListItem({ chat, active, onOpen, onDelete }: {
     );
 }
 
-function MessageView({ message }: { message: StoredMessage }) {
+function MessageView({ message, workspaceRoot }: { message: StoredMessage; workspaceRoot: string }) {
     if (message.role === "user") {
         return <div class="message user">{typeof message.content === "string" ? message.content : messageText(message.content)}</div>;
     }
@@ -839,7 +839,7 @@ function MessageView({ message }: { message: StoredMessage }) {
                             </details>
                         );
                     case "tool_call":
-                        return <ToolCallCard key={i} call={block} />;
+                        return <ToolCallCard key={i} call={block} workspaceRoot={workspaceRoot} />;
                 }
             })}
             {message.error && <div class="error-banner">⚠ {message.error}</div>}
@@ -855,8 +855,8 @@ function MessageView({ message }: { message: StoredMessage }) {
 /** How much of a tool result to show before truncating the preview. */
 const RESULT_PREVIEW_LIMIT = 4000;
 
-function ToolCallCard({ call }: { call: ToolCallBlock }) {
-    const summary = toolSummary(call);
+function ToolCallCard({ call, workspaceRoot }: { call: ToolCallBlock; workspaceRoot: string }) {
+    const summary = toolSummary(call, workspaceRoot);
     const running = call.result === undefined;
     const result = call.result !== undefined && call.result.length > RESULT_PREVIEW_LIMIT
         ? `${call.result.slice(0, RESULT_PREVIEW_LIMIT)}\n… (${call.result.length.toLocaleString()} chars total)`
@@ -876,13 +876,24 @@ function ToolCallCard({ call }: { call: ToolCallBlock }) {
     );
 }
 
+/** Strip the workspace root prefix so paths display relative to the repo. */
+function relativizePath(value: string, workspaceRoot: string): string {
+    const root = workspaceRoot.replace(/\/$/, "");
+    if (value === root) return ".";
+    if (value.startsWith(`${root}/`)) return value.slice(root.length + 1);
+    return value;
+}
+
 /** A one-line human summary of a tool call (file path, command, pattern…). */
-function toolSummary(call: ToolCallBlock): string {
+function toolSummary(call: ToolCallBlock, workspaceRoot: string): string {
     try {
         const input = JSON.parse(call.inputJson) as Record<string, unknown>;
         for (const key of ["file_path", "command", "pattern", "path", "query", "description", "prompt", "url"]) {
-            const value = input[key];
-            if (typeof value === "string" && value) {
+            const raw = input[key];
+            if (typeof raw === "string" && raw) {
+                const value = (key === "file_path" || key === "path") && workspaceRoot
+                    ? relativizePath(raw, workspaceRoot)
+                    : raw;
                 return value.length > 80 ? `${value.slice(0, 80)}…` : value;
             }
         }
