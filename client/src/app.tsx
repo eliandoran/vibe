@@ -26,6 +26,63 @@ const EFFORT_LABELS: Record<EffortLevel, string> = {
 type PanelTab = "dev" | "preview" | "diff";
 
 /**
+ * The repository a chat belongs to: a worktree chat's base repo, a shared
+ * chat's own repo, or the default workspace when it has no workspace at all.
+ * This is the sidebar's grouping key.
+ */
+function chatRepo(chat: ChatSummary, defaultRepo: string): string {
+    return chat.workspace?.repo ?? chat.workspace?.path ?? defaultRepo;
+}
+
+interface ChatGroup {
+    repo: string;
+    name: string;
+    chats: ChatSummary[];
+}
+
+/**
+ * Bucket chats by repository, ordered to match the registry (so the sidebar
+ * and the new-chat picker agree), with chats of deregistered or vanished
+ * repos last — they must stay reachable, not disappear.
+ */
+function groupChats(chats: ChatSummary[], repos: RepoInfo[], defaultRepo: string): ChatGroup[] {
+    const byRepo = new Map<string, ChatSummary[]>();
+    for (const chat of chats) {
+        const key = chatRepo(chat, defaultRepo);
+        const bucket = byRepo.get(key);
+        if (bucket) {
+            bucket.push(chat);
+        } else {
+            byRepo.set(key, [chat]);
+        }
+    }
+    const groups: ChatGroup[] = [];
+    for (const repo of repos) {
+        const bucket = byRepo.get(repo.path);
+        if (bucket) {
+            groups.push({ repo: repo.path, name: repo.name, chats: bucket });
+            byRepo.delete(repo.path);
+        }
+    }
+    for (const [repo, bucket] of byRepo) {
+        groups.push({ repo, name: basename(repo), chats: bucket });
+    }
+    return groups;
+}
+
+/** Collapsed sidebar groups, persisted so the layout survives a reload. */
+const COLLAPSED_KEY = "collapsedRepoGroups";
+
+function loadCollapsed(): Set<string> {
+    try {
+        const raw = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]") as unknown;
+        return new Set(Array.isArray(raw) ? raw.filter((p): p is string => typeof p === "string") : []);
+    } catch {
+        return new Set();
+    }
+}
+
+/**
  * The new-chat workspace picker's value: `sh:<repoPath>` (work directly in the
  * repo) or `wt:<repoPath>` (spin up a dedicated worktree). Decoded to the wire
  * shape on chat creation; the default repo's `sh:` choice maps to "no
@@ -157,6 +214,7 @@ export function App() {
     const [, setTick] = useState(0);
     const bump = () => setTick(t => t + 1);
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(loadCollapsed);
     // The right side panel: closed, or open on one of its tabs.
     const [panelOpen, setPanelOpen] = useState(false);
     const [panelTab, setPanelTab] = useState<PanelTab>("diff");
@@ -171,6 +229,21 @@ export function App() {
 
     const refreshChats = useCallback(async () => {
         setChats((await fetchChats()).chats);
+    }, []);
+
+    const toggleGroup = useCallback((repo: string) => {
+        setCollapsedGroups(prev => {
+            const next = new Set(prev);
+            if (!next.delete(repo)) {
+                next.add(repo);
+            }
+            try {
+                localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
+            } catch {
+                // private mode / quota — collapsing still works for this session
+            }
+            return next;
+        });
     }, []);
 
     // Scoped to the viewed chat: uncommitted changes in its own workspace
@@ -522,6 +595,9 @@ export function App() {
     // it still generating in the background — either way: no new input, show Stop.
     const viewedBusy = !!chat && (streamingChatId === chat.id || chat.generating === true);
     const defaultModel = models.find(m => m.isDefault)?.id ?? models[0]?.id;
+    // Group the sidebar by repository once more than one is in play; with a
+    // single project the headers would be pure noise, so the list stays flat.
+    const chatGroups = groupChats(chats, repos, workspace);
 
     return (
         <div class="layout">
@@ -534,10 +610,33 @@ export function App() {
                     </button>
                 </div>
                 <div class="chat-list">
-                    {chats.map(c => (
-                        <ChatListItem key={c.id} chat={c} active={c.id === chat?.id}
-                            onOpen={() => { openChat(c.id); setSidebarOpen(false); }} onDelete={() => deleteChatById(c.id)} />
-                    ))}
+                    {/* `workspace` gates grouping until the default repo path is
+                        known — without it, no-workspace chats can't be bucketed. */}
+                    {workspace && chatGroups.length > 1
+                        ? chatGroups.map(group => {
+                            // Never hide the open chat: its group renders expanded
+                            // even when collapsed, so it can't vanish from view.
+                            const hasActive = group.chats.some(c => c.id === chat?.id);
+                            const collapsed = collapsedGroups.has(group.repo) && !hasActive;
+                            return (
+                                <div class="chat-group" key={group.repo}>
+                                    <button class="chat-group-header" title={group.repo}
+                                        onClick={() => toggleGroup(group.repo)}>
+                                        <span class={`chat-group-caret ${collapsed ? "collapsed" : ""}`} aria-hidden="true">▾</span>
+                                        <span class="chat-group-name">{group.name}</span>
+                                        <span class="chat-group-count">{group.chats.length}</span>
+                                    </button>
+                                    {!collapsed && group.chats.map(c => (
+                                        <ChatListItem key={c.id} chat={c} active={c.id === chat?.id}
+                                            onOpen={() => { openChat(c.id); setSidebarOpen(false); }} onDelete={() => deleteChatById(c.id)} />
+                                    ))}
+                                </div>
+                            );
+                        })
+                        : chats.map(c => (
+                            <ChatListItem key={c.id} chat={c} active={c.id === chat?.id}
+                                onOpen={() => { openChat(c.id); setSidebarOpen(false); }} onDelete={() => deleteChatById(c.id)} />
+                        ))}
                 </div>
                 <UsageMeter />
                 <RepoList repos={repos} onChange={setRepos} />
