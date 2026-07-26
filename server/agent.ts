@@ -1,0 +1,323 @@
+/**
+ * The agent driver — runs one chat turn by driving Claude Code through the
+ * Claude Agent SDK. Adapted from Trilium's
+ * `apps/server/src/services/llm/providers/claude_agent.ts`, with the isolation
+ * inverted for a coding machine:
+ *
+ *   - the agent runs IN the workspace repo (cwd), with every built-in tool
+ *     (Read/Edit/Write/Bash/Glob/Grep/…) enabled and permissions bypassed —
+ *     the deployment is expected to be sandboxed (VM/container);
+ *   - the repo's own CLAUDE.md, skills and settings load (`settingSources`),
+ *     and the standard Claude Code system prompt is used;
+ *   - Trilium's note tools, note hints and attachment handling are gone.
+ *
+ * What carries over unchanged: session-per-chat with transcript-hash resume,
+ * reseeding a fresh session from the replayed transcript when history diverged
+ * or the session was lost, SDK stream-event → chunk mapping, and abort
+ * propagation when the client disconnects.
+ */
+
+import { type Options as AgentOptions, query, type SDKAssistantMessage, type SDKMessage, type SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
+import { spawn as nodeSpawn } from "node:child_process";
+import { createHash } from "node:crypto";
+
+import type { ChatMessage, ModelOption, StreamChunk } from "../shared/protocol.ts";
+import { resolveClaudeBinaryPath } from "./claude_binary.ts";
+import { WORKSPACE_DIR } from "./config.ts";
+import { getSession, rememberSession } from "./sessions.ts";
+
+/**
+ * Curated subscription models, mirroring Claude Code's own `/model` picker.
+ * Kept static for simplicity — the SDK accepts any of these ids.
+ */
+export const MODELS: ModelOption[] = [
+    { id: "claude-fable-5", name: "Claude Fable 5" },
+    { id: "claude-opus-4-8", name: "Claude Opus 4.8" },
+    { id: "claude-sonnet-5", name: "Claude Sonnet 5", isDefault: true },
+    { id: "claude-haiku-4-5-20251001", name: "Claude Haiku 4.5" }
+];
+
+/** Upper bound on assistant↔tool round-trips within one chat turn. */
+const MAX_TURNS = 250;
+
+export interface TurnConfig {
+    chatId: string;
+    model?: string;
+    signal?: AbortSignal;
+}
+
+/** Run one chat turn, yielding protocol chunks as the agent streams. */
+export async function* runTurn(messages: ChatMessage[], config: TurnConfig): AsyncIterable<StreamChunk> {
+    if (config.signal?.aborted) {
+        // The abort listener below would never fire for an already-aborted
+        // signal — and the client is gone anyway, so don't spawn an agent
+        // subprocess nobody will read from.
+        return;
+    }
+
+    const lastMessage = messages[messages.length - 1];
+    if (!lastMessage || lastMessage.role !== "user") {
+        yield { type: "error", error: "The last message must be a user message." };
+        return;
+    }
+
+    const history = messages.slice(0, -1);
+    const historyHash = hashTranscript(history);
+
+    // Resume the existing agent session only when the transcript the client
+    // sent still matches what that session last saw; any divergence (edited
+    // history, lost mapping, wiped ~/.claude) reseeds a fresh session.
+    const stored = getSession(config.chatId);
+    const resume = stored && stored.transcriptHash === historyHash ? stored.sessionId : undefined;
+
+    const prompt = !resume && history.length > 0
+        ? `${buildHistoryReplay(history)}\n\n${lastMessage.content}`
+        : lastMessage.content;
+
+    const abortController = new AbortController();
+    const onAbort = () => abortController.abort();
+    config.signal?.addEventListener("abort", onAbort, { once: true });
+
+    const model = config.model || MODELS.find(m => m.isDefault)?.id;
+    const modelDisplayName = MODELS.find(m => m.id === model)?.name ?? model;
+    let sessionId: string | undefined;
+    let assistantText = "";
+    // tool_use id → name, for labelling results; also serves as the guard
+    // that only results belonging to *this* turn's tool calls are emitted.
+    const toolNamesById = new Map<string, string>();
+    // streaming block index → tool_use id, for input-delta attribution
+    const toolIdsByBlockIndex = new Map<number, string>();
+
+    try {
+        const response = query({
+            prompt,
+            options: {
+                ...await buildBaseOptions(),
+                model,
+                resume,
+                includePartialMessages: true,
+                maxTurns: MAX_TURNS,
+                abortController
+            }
+        });
+
+        for await (const message of response) {
+            sessionId = takeSessionId(message) ?? sessionId;
+
+            switch (message.type) {
+                case "stream_event": {
+                    if (message.parent_tool_use_id !== null) {
+                        break; // subagent traffic — not part of the visible reply
+                    }
+                    const event = message.event;
+                    if (event.type === "content_block_start" && event.content_block.type === "tool_use") {
+                        toolIdsByBlockIndex.set(event.index, event.content_block.id);
+                        toolNamesById.set(event.content_block.id, event.content_block.name);
+                        yield {
+                            type: "tool_input_start",
+                            toolCallId: event.content_block.id,
+                            toolName: event.content_block.name
+                        };
+                    } else if (event.type === "content_block_delta") {
+                        if (event.delta.type === "text_delta") {
+                            assistantText += event.delta.text;
+                            yield { type: "text", content: event.delta.text };
+                        } else if (event.delta.type === "thinking_delta") {
+                            yield { type: "thinking", content: event.delta.thinking };
+                        } else if (event.delta.type === "input_json_delta") {
+                            const toolCallId = toolIdsByBlockIndex.get(event.index);
+                            if (toolCallId) {
+                                yield { type: "tool_input_delta", toolCallId, delta: event.delta.partial_json };
+                            }
+                        }
+                    }
+                    break;
+                }
+
+                case "assistant": {
+                    if (message.parent_tool_use_id !== null) {
+                        break;
+                    }
+                    const authError = describeAssistantError(message);
+                    if (authError) {
+                        yield { type: "error", error: authError };
+                        break;
+                    }
+                    // Text/thinking already streamed via stream_events; only
+                    // the completed tool calls are emitted from the full message.
+                    for (const block of message.message.content) {
+                        if (block.type === "tool_use") {
+                            toolNamesById.set(block.id, block.name);
+                            yield {
+                                type: "tool_use",
+                                toolCallId: block.id,
+                                toolName: block.name,
+                                toolInput: (block.input ?? {}) as Record<string, unknown>
+                            };
+                        }
+                    }
+                    break;
+                }
+
+                case "user": {
+                    if (message.parent_tool_use_id !== null) {
+                        break;
+                    }
+                    const content = message.message.content;
+                    if (!Array.isArray(content)) {
+                        break;
+                    }
+                    for (const block of content) {
+                        if (block.type !== "tool_result" || !block.tool_use_id) {
+                            continue;
+                        }
+                        // Only surface results for tool calls made this turn —
+                        // this also filters any replayed history on resume.
+                        const toolName = toolNamesById.get(block.tool_use_id);
+                        if (toolName === undefined) {
+                            continue;
+                        }
+                        yield {
+                            type: "tool_result",
+                            toolCallId: block.tool_use_id,
+                            toolName,
+                            result: flattenToolResult(block.content),
+                            isError: block.is_error === true
+                        };
+                    }
+                    break;
+                }
+
+                case "result": {
+                    if (message.subtype !== "success") {
+                        const errors = "errors" in message && message.errors.length > 0
+                            ? message.errors.join("; ")
+                            : `Agent stopped: ${message.subtype}`;
+                        yield { type: "error", error: errors };
+                    }
+                    yield {
+                        type: "usage",
+                        usage: {
+                            promptTokens: message.usage.input_tokens,
+                            completionTokens: message.usage.output_tokens,
+                            totalTokens: message.usage.input_tokens + message.usage.output_tokens,
+                            model: modelDisplayName
+                        }
+                    };
+                    break;
+                }
+
+                default:
+                    break;
+            }
+        }
+
+        if (sessionId) {
+            rememberSession(config.chatId, {
+                sessionId,
+                transcriptHash: hashTranscript([
+                    ...messages,
+                    { role: "assistant", content: assistantText }
+                ])
+            });
+        }
+
+        yield { type: "done" };
+    } catch (error) {
+        yield { type: "error", error: describeAgentError(error) };
+    } finally {
+        config.signal?.removeEventListener("abort", onAbort);
+        abortController.abort();
+    }
+}
+
+/** Options shared by every agent invocation. */
+async function buildBaseOptions(): Promise<AgentOptions> {
+    const binaryPath = await resolveClaudeBinaryPath();
+    const options: AgentOptions = {
+        // Prefer the machine's own Claude Code install; fall back to the SDK's
+        // bundled executable when none is found.
+        ...(binaryPath ? { pathToClaudeCodeExecutable: binaryPath } : {}),
+        cwd: WORKSPACE_DIR,
+        // The standard Claude Code system prompt — this is a coding agent.
+        systemPrompt: { type: "preset", preset: "claude_code" },
+        // Load the workspace repo's CLAUDE.md, skills, and settings, plus the
+        // machine user's own configuration.
+        settingSources: ["user", "project", "local"],
+        // Full autonomy: every built-in tool, no permission prompts. The
+        // deployment is expected to be sandboxed (VM/container) — see README.
+        permissionMode: "bypassPermissions",
+        allowDangerouslySkipPermissions: true
+    };
+
+    // On Windows the resolved binary is typically a .cmd batch file (npm
+    // shim). Node's spawn() cannot execute .cmd files directly — it must
+    // delegate to cmd.exe via `shell: true`. The SDK spawns without a
+    // shell, so we override the spawn to add it.
+    if (binaryPath && process.platform === "win32" && binaryPath.endsWith(".cmd")) {
+        options.spawnClaudeCodeProcess = ({ command, args, cwd, env, signal }) => {
+            return nodeSpawn(command, args, {
+                cwd, env, signal, shell: true, stdio: "pipe"
+            }) as unknown as SpawnedProcess;
+        };
+    }
+
+    return options;
+}
+
+/**
+ * Stable hash of a transcript (roles + text only). Used to detect whether the
+ * history the client sent still matches what the mapped agent session saw.
+ */
+export function hashTranscript(messages: ChatMessage[]): string {
+    const normalized = messages.map(m => [m.role, m.content.trim()]);
+    return createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
+}
+
+/**
+ * First prompt of a reseeded session: replays the retained transcript as
+ * context so the agent can continue a conversation whose session was lost or
+ * diverged (edited history, wiped agent state).
+ */
+function buildHistoryReplay(history: ChatMessage[]): string {
+    const transcript = history
+        .map(m => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`)
+        .join("\n\n");
+    return `<conversation_history>\nThis is the prior conversation between the user and you. Continue it naturally; do not mention this replay.\n\n${transcript}\n</conversation_history>`;
+}
+
+function flattenToolResult(content: unknown): string {
+    if (typeof content === "string") {
+        return content;
+    }
+    if (Array.isArray(content)) {
+        return content
+            .map(block => (block && typeof block === "object" && "text" in block ? String(block.text) : ""))
+            .filter(Boolean)
+            .join("\n");
+    }
+    return content == null ? "" : JSON.stringify(content);
+}
+
+function takeSessionId(message: SDKMessage): string | undefined {
+    return "session_id" in message && typeof message.session_id === "string" ? message.session_id : undefined;
+}
+
+/** Map SDK-level assistant errors to actionable messages. */
+function describeAssistantError(message: SDKAssistantMessage): string | undefined {
+    if (!message.error) {
+        return undefined;
+    }
+    if (message.error === "authentication_failed" || message.error === "oauth_org_not_allowed") {
+        return "Claude Code is not authenticated. Run `claude /login` on the machine running the vibe server to sign in with your Claude subscription (or set an API key).";
+    }
+    return `Claude Agent error: ${message.error}`;
+}
+
+function describeAgentError(error: unknown): string {
+    const text = error instanceof Error ? error.message : String(error);
+    if (/ENOENT|spawn/i.test(text)) {
+        return `Failed to start Claude Code: ${text}`;
+    }
+    return text;
+}
