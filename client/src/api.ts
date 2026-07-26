@@ -8,7 +8,18 @@ import type { ChatMessage, ChatSummary, DevServerLogsResponse, DevServerStatus, 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, init);
     if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+        const text = await response.text();
+        // API errors come as {"error": "..."} — surface the message itself.
+        let message = `HTTP ${response.status}: ${text}`;
+        try {
+            const parsed = JSON.parse(text) as { error?: unknown };
+            if (typeof parsed.error === "string" && parsed.error) {
+                message = parsed.error;
+            }
+        } catch {
+            // not JSON — keep the raw body
+        }
+        throw new Error(message);
     }
     return response.json() as Promise<T>;
 }
@@ -16,6 +27,18 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 export const fetchWorkspace = () => json<{ path: string }>("/api/workspace");
 export const fetchModels = () => json<{ models: ModelOption[] }>("/api/models");
 export const fetchRepos = () => json<{ repos: RepoInfo[] }>("/api/repos");
+export const addRepo = (path: string) =>
+    json<{ repos: RepoInfo[] }>("/api/repos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path })
+    });
+export const removeRepo = (path: string) =>
+    json<{ repos: RepoInfo[] }>("/api/repos", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path })
+    });
 export const fetchChats = () => json<{ chats: ChatSummary[] }>("/api/chats");
 export const fetchUsage = () => json<UsageResponse>("/api/usage");
 

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { ChatSummary, ContentBlock, DevServerStatus, DiffFile, DiffResponse, EffortLevel, ModelOption, RepoInfo, StoredChat, StoredMessage, ToolCallBlock, UsageLimit, UsageResponse, WorkspaceRequest } from "../../shared/protocol.ts";
 import { DEFAULT_EFFORT, EFFORT_LEVELS, messageText } from "../../shared/protocol.ts";
 import { applyChunk, newAssistantMessage } from "../../shared/assembly.ts";
-import { createChat, diffBlobUrl, fetchChat, fetchChats, fetchDevServer, fetchDevServerLogs, fetchDiff, fetchModels, fetchRepos, fetchUsage, fetchWorkspace, removeChat, restartDevServer, startDevServer, stopDevServer, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
+import { addRepo as apiAddRepo, createChat, diffBlobUrl, fetchChat, fetchChats, fetchDevServer, fetchDevServerLogs, fetchDiff, fetchModels, fetchRepos, fetchUsage, fetchWorkspace, removeChat, removeRepo as apiRemoveRepo, restartDevServer, startDevServer, stopDevServer, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { highlightLine, languageForPath } from "./highlight.ts";
 
@@ -540,7 +540,7 @@ export function App() {
                     ))}
                 </div>
                 <UsageMeter />
-                <div class="workspace" title={workspace}>📁 {workspace}</div>
+                <RepoList repos={repos} onChange={setRepos} />
             </aside>
             <main class="main">
                 <header class="topbar">
@@ -564,7 +564,7 @@ export function App() {
                     {messages.length === 0 && (
                         <div class="empty">
                             <h1>🌀 vibe</h1>
-                            <p>Chat with Claude Code about the workspace repo. It can read, edit, run — no questions asked.</p>
+                            <p>Chat with Claude Code about your repositories. It can read, edit, run — no questions asked.</p>
                         </div>
                     )}
                     {messages.map((m, i) => <MessageView key={i} message={m} workspaceRoot={chat?.workspace?.path ?? workspace} />)}
@@ -583,8 +583,8 @@ export function App() {
                                 value={pendingWorkspace ?? `sh:${repos.find(r => r.isDefault)?.path ?? repos[0].path}`}
                                 onChange={e => setPendingWorkspace((e.target as HTMLSelectElement).value)}>
                                 {repos.flatMap(r => [
-                                    <option key={`sh:${r.path}`} value={`sh:${r.path}`}>📁 {r.name}</option>,
-                                    <option key={`wt:${r.path}`} value={`wt:${r.path}`}>🌿 {r.name} · new worktree</option>
+                                    <option key={`sh:${r.path}`} value={`sh:${r.path}`} disabled={r.missing}>📁 {r.name}</option>,
+                                    <option key={`wt:${r.path}`} value={`wt:${r.path}`} disabled={r.missing}>🌿 {r.name} · new worktree</option>
                                 ])}
                             </select>
                         )}
@@ -916,6 +916,85 @@ function DiffImage({ file, chatId }: { file: DiffFile; chatId?: string }) {
                     <figcaption class="diff-add">{hasOld ? "After" : "Added"}</figcaption>
                 </figure>
             )}
+        </div>
+    );
+}
+
+/**
+ * Sidebar-footer registry of the repositories chats can work in. Adding
+ * validates server-side (must be a git repo); removing only deregisters —
+ * the repository and any chats already working in it are untouched.
+ */
+function RepoList({ repos, onChange }: {
+    repos: RepoInfo[];
+    onChange: (repos: RepoInfo[]) => void;
+}) {
+    const [adding, setAdding] = useState(false);
+    const [pathInput, setPathInput] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    const submit = useCallback(async () => {
+        const value = pathInput.trim();
+        if (!value) {
+            setAdding(false);
+            return;
+        }
+        setBusy(true);
+        setError(null);
+        try {
+            onChange((await apiAddRepo(value)).repos);
+            setPathInput("");
+            setAdding(false);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+        } finally {
+            setBusy(false);
+        }
+    }, [pathInput, onChange]);
+
+    const remove = useCallback(async (repoPath: string) => {
+        setError(null);
+        try {
+            onChange((await apiRemoveRepo(repoPath)).repos);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+        }
+    }, [onChange]);
+
+    return (
+        <div class="repo-list">
+            {repos.map(r => (
+                <div class="repo-row" key={r.path} title={r.path}>
+                    <span aria-hidden="true">📁</span>
+                    <span class="repo-name">{r.name}</span>
+                    {r.missing && (
+                        <span class="repo-missing" title={`${r.path} is missing or not a git repository`}>⚠</span>
+                    )}
+                    {!r.isDefault && (
+                        <button class="repo-remove" title="Remove from the registry (the repository itself is untouched)"
+                            onClick={() => void remove(r.path)}>×</button>
+                    )}
+                </div>
+            ))}
+            {adding
+                ? (
+                    <div class="repo-add-form">
+                        <input value={pathInput} placeholder="/absolute/path/to/repo" disabled={busy} autoFocus
+                            onInput={e => setPathInput((e.target as HTMLInputElement).value)}
+                            onKeyDown={e => {
+                                if (e.key === "Enter") {
+                                    void submit();
+                                } else if (e.key === "Escape") {
+                                    setAdding(false);
+                                    setError(null);
+                                }
+                            }} />
+                        <button class="repo-add-btn" disabled={busy} onClick={() => void submit()}>Add</button>
+                    </div>
+                )
+                : <button class="repo-add-btn" onClick={() => setAdding(true)}>+ Add repository</button>}
+            {error && <div class="repo-error">⚠ {error}</div>}
         </div>
     );
 }

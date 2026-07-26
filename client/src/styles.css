@@ -160,14 +160,96 @@ body {
     color: var(--error);
 }
 
-.workspace {
-    padding: 10px 14px;
+/* ---- Repository registry (sidebar footer) ---- */
+.repo-list {
+    padding: 8px 10px;
     border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.repo-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     color: var(--text-dim);
     font-size: 0.78rem;
+    padding: 2px 4px;
+    border-radius: 4px;
+}
+
+.repo-row:hover {
+    background: var(--bg-hover);
+}
+
+.repo-name {
+    flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.repo-missing {
+    color: var(--error);
+    cursor: help;
+}
+
+.repo-remove {
+    visibility: hidden;
+    background: none;
+    border: none;
+    color: var(--text-dim);
+    cursor: pointer;
+    font-size: 0.95rem;
+    line-height: 1;
+    padding: 0 2px;
+}
+
+.repo-row:hover .repo-remove {
+    visibility: visible;
+}
+
+.repo-remove:hover {
+    color: var(--error);
+}
+
+.repo-add-btn {
+    align-self: flex-start;
+    background: none;
+    border: none;
+    color: var(--text-dim);
+    cursor: pointer;
+    font-size: 0.75rem;
+    padding: 2px 4px;
+}
+
+.repo-add-btn:hover:not(:disabled) {
+    color: var(--text);
+}
+
+.repo-add-form {
+    display: flex;
+    gap: 4px;
+    padding: 2px 0;
+}
+
+.repo-add-form input {
+    flex: 1;
+    min-width: 0;
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+    font-size: 0.75rem;
+    padding: 4px 6px;
+}
+
+.repo-error {
+    color: var(--error);
+    font-size: 0.7rem;
+    padding: 2px 4px;
+    line-height: 1.4;
 }
 
 /* ---- Subscription usage meter (sidebar footer) ---- */

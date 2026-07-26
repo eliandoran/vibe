@@ -97,6 +97,8 @@ export interface RepoInfo {
     name: string;
     /** True for the server's default workspace repo. */
     isDefault?: boolean;
+    /** True when the path no longer looks like a git repository (moved/deleted). */
+    missing?: boolean;
 }
 
 /** Chat list entry, as returned by `GET /api/chats`. */

@@ -18,12 +18,12 @@ import { autostartDevServer, getDevServerLogs, getDevServerStatus, restartDevSer
 import { getWorkspaceDiff, readImageBlob } from "./git.ts";
 import { getModels } from "./models.ts";
 import { closePreviewProxy, ensurePreviewProxy, startPreviewProxy } from "./preview.ts";
-import { addRepo, isKnownRepo, listRepos } from "./repos.ts";
+import { addRepo, isKnownRepo, listRepos, removeRepo } from "./repos.ts";
 import { isGenerating, startTurn, stopTurn } from "./runner.ts";
 import { forgetSession } from "./sessions.ts";
 import { deleteChat, getChat, listChats, saveChat } from "./store.ts";
 import { getSubscriptionUsage } from "./usage.ts";
-import { createWorktree, removeWorktree } from "./worktrees.ts";
+import { assertGitRepo, createWorktree, removeWorktree } from "./worktrees.ts";
 
 ensureDataDirs();
 
@@ -55,6 +55,21 @@ app.post("/api/repos", async (req, res) => {
     }
     try {
         res.json({ repos: await addRepo(repoPath) });
+    } catch (e) {
+        res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+});
+
+// Deregister a repo. Registry entry only — the repository and any existing
+// chats working in it are untouched.
+app.delete("/api/repos", (req, res) => {
+    const { path: repoPath } = req.body ?? {};
+    if (typeof repoPath !== "string" || !repoPath) {
+        res.status(400).json({ error: "path is required" });
+        return;
+    }
+    try {
+        res.json({ repos: removeRepo(repoPath) });
     } catch (e) {
         res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
     }
@@ -213,7 +228,13 @@ async function provisionWorkspace(request: WorkspaceRequest | undefined, chatId:
     if (request.kind === "worktree") {
         return await createWorktree(repo, chatId);
     }
-    return repo === WORKSPACE_DIR ? undefined : { path: repo, kind: "shared" };
+    if (repo === WORKSPACE_DIR) {
+        return undefined;
+    }
+    // Fail chat creation up front when the repo has vanished — a chat pointing
+    // at a dead path would only error later, confusingly, mid-turn.
+    await assertGitRepo(repo);
+    return { path: repo, kind: "shared" };
 }
 
 app.get("/api/chats/:id", (req, res) => {

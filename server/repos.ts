@@ -28,13 +28,25 @@ function loadExtras(): string[] {
     }
 }
 
-/** All registered repos, default workspace first. */
+/**
+ * Cheap sync health check: a repo checkout has a `.git` directory (or a `.git`
+ * file, if the checkout is itself a worktree). Catches moved/deleted repos
+ * without paying for a `git` subprocess on every registry read.
+ */
+function looksLikeRepo(p: string): boolean {
+    return fs.existsSync(path.join(p, ".git"));
+}
+
+/** All registered repos, default workspace first, flagged when unhealthy. */
 export function listRepos(): RepoInfo[] {
     const extras = loadExtras().filter(p => p !== WORKSPACE_DIR);
-    return [
-        { path: WORKSPACE_DIR, name: path.basename(WORKSPACE_DIR), isDefault: true },
-        ...extras.map(p => ({ path: p, name: path.basename(p) }))
-    ];
+    const entry = (p: string, isDefault: boolean): RepoInfo => ({
+        path: p,
+        name: path.basename(p),
+        ...(isDefault ? { isDefault: true } : {}),
+        ...(looksLikeRepo(p) ? {} : { missing: true })
+    });
+    return [entry(WORKSPACE_DIR, true), ...extras.map(p => entry(p, false))];
 }
 
 /** True when `repo` resolves to a registered repository. */
@@ -50,5 +62,24 @@ export async function addRepo(repo: string): Promise<RepoInfo[]> {
     if (!isKnownRepo(abs)) {
         fs.writeFileSync(reposFile(), JSON.stringify([...loadExtras(), abs], null, 2));
     }
+    return listRepos();
+}
+
+/**
+ * Deregister a repo; returns the updated registry. Only the registry entry is
+ * removed — the repository itself (and any chats already working in it, which
+ * keep their stored workspace path) is untouched.
+ */
+export function removeRepo(repo: string): RepoInfo[] {
+    const abs = path.resolve(repo);
+    if (abs === WORKSPACE_DIR) {
+        throw new Error("The default workspace repository cannot be removed.");
+    }
+    const extras = loadExtras();
+    const next = extras.filter(p => p !== abs);
+    if (next.length === extras.length) {
+        throw new Error(`Not a registered repository: ${abs}`);
+    }
+    fs.writeFileSync(reposFile(), JSON.stringify(next, null, 2));
     return listRepos();
 }
