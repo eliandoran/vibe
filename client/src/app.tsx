@@ -15,6 +15,29 @@ const POLL_INTERVAL_MS = 1000;
 
 type PanelTab = "dev" | "preview" | "diff";
 
+// The open conversation is reflected in the URL hash (#/c/<id>) so a refresh
+// reopens the same note and back/forward navigate between visited chats.
+function chatIdFromHash(): string | null {
+    const m = location.hash.match(/^#\/c\/(.+)$/);
+    return m ? decodeURIComponent(m[1]) : null;
+}
+
+/** Navigate to a chat (or the blank state), recording a history entry. */
+function pushChatHash(id: string | null) {
+    const target = id ? `#/c/${encodeURIComponent(id)}` : "#/";
+    if (location.hash !== target) {
+        location.hash = target;
+    }
+}
+
+/** Align the URL with state already applied locally, without a history entry. */
+function replaceChatHash(id: string | null) {
+    const target = id ? `#/c/${encodeURIComponent(id)}` : "#/";
+    if (location.hash !== target) {
+        history.replaceState(null, "", target);
+    }
+}
+
 export function App() {
     const [theme, setTheme] = useState<"light" | "dark">(getInitialTheme);
     const [workspace, setWorkspace] = useState("");
@@ -178,18 +201,55 @@ export function App() {
         }
     }, []);
 
-    const openChat = useCallback(async (id: string) => {
-        if (id === chat?.id) {
-            return;
-        }
-        detachLiveStream();
-        setChat(await fetchChat(id));
-    }, [chat, detachLiveStream]);
+    // Navigation just moves the URL; the hash listener below loads the target.
+    // Keeping the URL the source of truth means refresh and back/forward both
+    // land on the right conversation for free.
+    const openChat = useCallback((id: string) => {
+        pushChatHash(id);
+    }, []);
 
     const newChat = useCallback(() => {
-        detachLiveStream();
-        setChat(null);
-    }, [detachLiveStream]);
+        pushChatHash(null);
+    }, []);
+
+    // Reconcile the viewed chat with the URL hash — on mount (refresh restore)
+    // and on every hashchange (sidebar clicks, back/forward). Read through refs
+    // so a single listener registration always sees current values.
+    const chatIdRef = useRef<string | null>(null);
+    chatIdRef.current = chat?.id ?? null;
+    const detachRef = useRef(detachLiveStream);
+    detachRef.current = detachLiveStream;
+    const applyHash = useCallback(async () => {
+        const id = chatIdFromHash();
+        if (id === chatIdRef.current) {
+            return;
+        }
+        detachRef.current();
+        if (!id) {
+            setChat(null);
+            return;
+        }
+        try {
+            const loaded = await fetchChat(id);
+            // The hash may have moved again while the fetch was in flight.
+            if (chatIdFromHash() === id) {
+                setChat(loaded);
+            }
+        } catch {
+            // Unknown or deleted id: drop to the blank state and clean the URL.
+            if (chatIdFromHash() === id) {
+                setChat(null);
+                replaceChatHash(null);
+            }
+        }
+    }, []);
+
+    useEffect(() => {
+        applyHash().catch(() => {});
+        const onHash = () => { applyHash().catch(() => {}); };
+        window.addEventListener("hashchange", onHash);
+        return () => window.removeEventListener("hashchange", onHash);
+    }, [applyHash]);
 
     const deleteChatById = useCallback(async (id: string) => {
         if (id === streamingChatId) {
@@ -198,6 +258,7 @@ export function App() {
         await removeChat(id);
         if (chat?.id === id) {
             setChat(null);
+            replaceChatHash(null);
         }
         await refreshChats();
     }, [chat, streamingChatId, detachLiveStream, refreshChats]);
@@ -222,6 +283,8 @@ export function App() {
         if (!current) {
             current = await createChat(pendingModel);
             setChat(current);
+            chatIdRef.current = current.id;
+            replaceChatHash(current.id);
         }
 
         const userMessage: StoredMessage = { role: "user", content: text };
