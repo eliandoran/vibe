@@ -11,7 +11,8 @@ import express from "express";
 import fs from "node:fs";
 import crypto from "node:crypto";
 
-import type { StoredChat, StreamRequest } from "../shared/protocol.ts";
+import type { ContentBlock, StoredChat, StoredMessage, StreamRequest } from "../shared/protocol.ts";
+import { applyChunk, newAssistantMessage } from "../shared/assembly.ts";
 import { MODELS, runTurn } from "./agent.ts";
 import { CLIENT_DIST_DIR, DATA_DIR, ensureDataDirs, PORT, WORKSPACE_DIR } from "./config.ts";
 import { forgetSession } from "./sessions.ts";
@@ -93,6 +94,9 @@ app.delete("/api/chats/:id", (req, res) => {
  * data: {"type":"text","content":"Hello"}
  * data: {"type":"done"}
  */
+/** Persist the accumulating turn at most this often while streaming (ms). */
+const SAVE_THROTTLE_MS = 750;
+
 app.post("/api/chat/stream", async (req, res) => {
     const { messages, chatId, model } = req.body as StreamRequest;
 
@@ -100,6 +104,43 @@ app.post("/api/chat/stream", async (req, res) => {
         res.status(400).json({ error: "messages array and chatId are required" });
         return;
     }
+    const lastMessage = messages[messages.length - 1];
+    if (!lastMessage || lastMessage.role !== "user") {
+        res.status(400).json({ error: "The last message must be a user message." });
+        return;
+    }
+    const chat = getChat(chatId);
+    if (!chat) {
+        res.status(404).json({ error: "Chat not found" });
+        return;
+    }
+
+    // The server owns persistence for this turn: append the user message now
+    // (so a mid-stream refresh keeps it), then fold the streamed reply into an
+    // assistant message that is saved as it grows. `finalize()` in the client
+    // no longer writes anything back.
+    chat.messages.push({ role: "user", content: lastMessage.content });
+    if (chat.title === "New chat") {
+        chat.title = lastMessage.content.slice(0, 60);
+    }
+    const assistant: StoredMessage = newAssistantMessage();
+    chat.messages.push(assistant);
+
+    let lastSave = 0;
+    const persist = (force: boolean): void => {
+        const now = Date.now();
+        if (!force && now - lastSave < SAVE_THROTTLE_MS) {
+            return;
+        }
+        lastSave = now;
+        chat.updatedAt = new Date().toISOString();
+        try {
+            saveChat(chat);
+        } catch (error) {
+            console.error("[vibe] failed to persist chat:", error);
+        }
+    };
+    persist(true); // durable user message before the agent even starts
 
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -116,13 +157,21 @@ app.post("/api/chat/stream", async (req, res) => {
             if (chunk.type === "error") {
                 console.error(`[vibe] stream error: ${chunk.error}`);
             }
+            applyChunk(assistant, chunk);
+            persist(false);
             res.write(`data: ${JSON.stringify(chunk)}\n\n`);
         }
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error("[vibe] stream failed:", error);
+        assistant.error = message;
         res.write(`data: ${JSON.stringify({ type: "error", error: message })}\n\n`);
     } finally {
+        // Match the client's placeholder so a reloaded chat renders identically.
+        if ((assistant.content as ContentBlock[]).length === 0 && !assistant.error) {
+            (assistant.content as ContentBlock[]).push({ type: "text", content: "*(stopped before any output)*" });
+        }
+        persist(true);
         res.end();
     }
 });

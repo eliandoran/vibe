@@ -43,7 +43,12 @@ export function getChat(id: string): StoredChat | undefined {
 }
 
 export function saveChat(chat: StoredChat): void {
-    fs.writeFileSync(chatFile(chat.id), JSON.stringify(chat, null, 2));
+    // Write-then-rename so a concurrent reader (listChats/getChat) never sees a
+    // half-written file — turns are now persisted repeatedly while streaming.
+    const target = chatFile(chat.id);
+    const tmp = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(chat, null, 2));
+    fs.renameSync(tmp, target);
 }
 
 export function deleteChat(id: string): boolean {

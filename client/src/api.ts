@@ -3,7 +3,7 @@
  * `apps/client/src/services/llm_chat.ts` (streamChatCompletion).
  */
 
-import type { ChatMessage, ChatSummary, ChatUsage, ModelOption, StoredChat, StreamChunk } from "../../shared/protocol.ts";
+import type { ChatMessage, ChatSummary, ModelOption, StoredChat, StreamChunk } from "../../shared/protocol.ts";
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, init);
@@ -33,24 +33,16 @@ export const updateChat = (id: string, patch: Partial<StoredChat>) =>
 
 export const removeChat = (id: string) => json<{ ok: boolean }>(`/api/chats/${id}`, { method: "DELETE" });
 
-export interface StreamCallbacks {
-    onText: (text: string) => void;
-    onThinking: (text: string) => void;
-    onToolInputStart: (toolCallId: string, toolName: string) => void;
-    onToolInputDelta: (toolCallId: string, delta: string) => void;
-    onToolUse: (toolCallId: string, toolName: string, input: Record<string, unknown>) => void;
-    onToolResult: (toolCallId: string, toolName: string, result: string, isError?: boolean) => void;
-    onUsage: (usage: ChatUsage) => void;
-    onError: (error: string) => void;
-    onDone: () => void;
-}
-
-/** Stream one chat turn over Server-Sent Events. Resolves when the stream closes. */
+/**
+ * Stream one chat turn over Server-Sent Events, delivering each protocol chunk
+ * to `onChunk`. Connection/transport failures are surfaced as synthetic `error`
+ * chunks so the caller has a single code path. Resolves when the stream closes.
+ */
 export async function streamTurn(
     messages: ChatMessage[],
     chatId: string,
     model: string | undefined,
-    callbacks: StreamCallbacks,
+    onChunk: (chunk: StreamChunk) => void,
     abortSignal: AbortSignal
 ): Promise<void> {
     let response: Response;
@@ -66,18 +58,18 @@ export async function streamTurn(
         if (e instanceof DOMException && e.name === "AbortError") {
             throw e;
         }
-        callbacks.onError(`Failed to connect: ${e instanceof Error ? e.message : String(e)}`);
+        onChunk({ type: "error", error: `Failed to connect: ${e instanceof Error ? e.message : String(e)}` });
         return;
     }
 
     if (!response.ok) {
-        callbacks.onError(`HTTP ${response.status}: ${response.statusText}`);
+        onChunk({ type: "error", error: `HTTP ${response.status}: ${response.statusText}` });
         return;
     }
 
     const reader = response.body?.getReader();
     if (!reader) {
-        callbacks.onError("No response body");
+        onChunk({ type: "error", error: "No response body" });
         return;
     }
 
@@ -105,47 +97,15 @@ export async function streamTurn(
                     console.error("Failed to parse SSE line:", line, e);
                     continue;
                 }
-                dispatch(chunk, callbacks);
+                onChunk(chunk);
             }
         }
     } catch (e) {
         if (e instanceof DOMException && e.name === "AbortError") {
             throw e;
         }
-        callbacks.onError(`Stream interrupted: ${e instanceof Error ? e.message : String(e)}`);
+        onChunk({ type: "error", error: `Stream interrupted: ${e instanceof Error ? e.message : String(e)}` });
     } finally {
         reader.releaseLock();
-    }
-}
-
-function dispatch(chunk: StreamChunk, callbacks: StreamCallbacks): void {
-    switch (chunk.type) {
-        case "text":
-            callbacks.onText(chunk.content);
-            break;
-        case "thinking":
-            callbacks.onThinking(chunk.content);
-            break;
-        case "tool_input_start":
-            callbacks.onToolInputStart(chunk.toolCallId, chunk.toolName);
-            break;
-        case "tool_input_delta":
-            callbacks.onToolInputDelta(chunk.toolCallId, chunk.delta);
-            break;
-        case "tool_use":
-            callbacks.onToolUse(chunk.toolCallId, chunk.toolName, chunk.toolInput);
-            break;
-        case "tool_result":
-            callbacks.onToolResult(chunk.toolCallId, chunk.toolName, chunk.result, chunk.isError);
-            break;
-        case "usage":
-            callbacks.onUsage(chunk.usage);
-            break;
-        case "error":
-            callbacks.onError(chunk.error);
-            break;
-        case "done":
-            callbacks.onDone();
-            break;
     }
 }

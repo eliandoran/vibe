@@ -1,29 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
-import type { ChatSummary, ChatUsage, ContentBlock, ModelOption, StoredChat, StoredMessage, ToolCallBlock } from "../../shared/protocol.ts";
+import type { ChatSummary, ContentBlock, ModelOption, StoredChat, StoredMessage, ToolCallBlock } from "../../shared/protocol.ts";
 import { messageText } from "../../shared/protocol.ts";
+import { applyChunk, newAssistantMessage } from "../../shared/assembly.ts";
 import { createChat, fetchChat, fetchChats, fetchModels, fetchWorkspace, removeChat, streamTurn, updateChat } from "./api.ts";
 import { renderMarkdown } from "./markdown.ts";
-
-/** Append streamed text to the last block when it has the same type, else start a new block. */
-function appendStreamText(blocks: ContentBlock[], type: "text" | "thinking", content: string): void {
-    const last = blocks[blocks.length - 1];
-    if (last && last.type === type) {
-        last.content += content;
-    } else {
-        blocks.push({ type, content });
-    }
-}
-
-function findToolCall(blocks: ContentBlock[], toolCallId: string): ToolCallBlock | undefined {
-    for (let i = blocks.length - 1; i >= 0; i--) {
-        const block = blocks[i];
-        if (block.type === "tool_call" && block.toolCallId === toolCallId) {
-            return block;
-        }
-    }
-    return undefined;
-}
 
 function getInitialTheme(): "light" | "dark" {
     return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
@@ -107,8 +88,7 @@ export function App() {
             content: typeof m.content === "string" ? m.content : messageText(m.content)
         }));
 
-        const blocks: ContentBlock[] = [];
-        const assistant: StoredMessage = { role: "assistant", content: blocks };
+        const assistant = newAssistantMessage();
         liveMessage.current = assistant;
         setChat({ ...current, messages: priorMessages });
         setInput("");
@@ -117,70 +97,33 @@ export function App() {
         const abort = new AbortController();
         abortRef.current = abort;
 
-        const finalize = async (partial: boolean) => {
+        // The server persists the turn (user + assistant) as it streams, so
+        // there is nothing to save here — just settle local state and resync
+        // the chat list to pick up the server-set title and ordering.
+        const finalize = async () => {
             liveMessage.current = null;
             setStreaming(false);
             abortRef.current = null;
-            if (partial && blocks.length === 0) {
+            const blocks = assistant.content as ContentBlock[];
+            if (blocks.length === 0 && !assistant.error) {
                 blocks.push({ type: "text", content: "*(stopped before any output)*" });
             }
             const title = current.title === "New chat" ? text.slice(0, 60) : current.title;
-            const saved = await updateChat(current.id, {
-                title,
-                messages: [...priorMessages, assistant],
-                model: current.model
-            }).catch(() => null);
-            setChat(saved ?? { ...current, title, messages: [...priorMessages, assistant] });
+            setChat({ ...current, title, messages: [...priorMessages, assistant] });
             await refreshChats().catch(() => {});
         };
 
         try {
-            await streamTurn(wireMessages, current.id, current.model, {
-                onText: t => { appendStreamText(blocks, "text", t); bump(); },
-                onThinking: t => { appendStreamText(blocks, "thinking", t); bump(); },
-                onToolInputStart: (id, name) => {
-                    blocks.push({ type: "tool_call", toolCallId: id, toolName: name, inputJson: "" });
-                    bump();
-                },
-                onToolInputDelta: (id, delta) => {
-                    const call = findToolCall(blocks, id);
-                    if (call) {
-                        call.inputJson += delta;
-                        bump();
-                    }
-                },
-                onToolUse: (id, name, toolInput) => {
-                    const pretty = JSON.stringify(toolInput, null, 2);
-                    const call = findToolCall(blocks, id);
-                    if (call) {
-                        call.inputJson = pretty;
-                    } else {
-                        blocks.push({ type: "tool_call", toolCallId: id, toolName: name, inputJson: pretty });
-                    }
-                    bump();
-                },
-                onToolResult: (id, name, result, isError) => {
-                    const call = findToolCall(blocks, id);
-                    if (call) {
-                        call.result = result;
-                        call.isError = isError;
-                    } else {
-                        blocks.push({ type: "tool_call", toolCallId: id, toolName: name, inputJson: "", result, isError });
-                    }
-                    bump();
-                },
-                onUsage: (usage: ChatUsage) => { assistant.usage = usage; bump(); },
-                onError: error => { assistant.error = error; bump(); },
-                onDone: () => {}
+            await streamTurn(wireMessages, current.id, current.model, chunk => {
+                applyChunk(assistant, chunk);
+                bump();
             }, abort.signal);
-            await finalize(false);
+            await finalize();
         } catch (e) {
-            if (e instanceof DOMException && e.name === "AbortError") {
-                await finalize(true);
-            } else {
+            if (!(e instanceof DOMException && e.name === "AbortError")) {
                 assistant.error = e instanceof Error ? e.message : String(e);
-                await finalize(false);
             }
+            await finalize();
         }
     }, [chat, input, streaming, refreshChats, pendingModel]);
 
