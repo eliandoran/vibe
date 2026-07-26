@@ -222,28 +222,7 @@ body {
     background: var(--bg-hover);
 }
 
-.diff-toggle {
-    background: var(--bg-raised);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-size: 0.85rem;
-    cursor: pointer;
-}
-
-.diff-toggle:hover {
-    background: var(--bg-hover);
-}
-
-.diff-toggle.active {
-    background: var(--accent-soft);
-    border-color: var(--accent);
-}
-
-/* ---- Dev server chip + panel ---- */
-
-.dev-chip {
+.panel-toggle {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -256,13 +235,64 @@ body {
     cursor: pointer;
 }
 
-.dev-chip:hover {
+.panel-toggle:hover {
     background: var(--bg-hover);
 }
 
-.dev-chip.active {
+.panel-toggle.active {
     background: var(--accent-soft);
     border-color: var(--accent);
+}
+
+/* ---- Side panel (dev server / diff tabs) ---- */
+
+.side-panel {
+    width: 480px;
+    max-width: 45vw;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-panel);
+    border-left: 1px solid var(--border);
+    min-width: 0;
+}
+
+.panel-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.panel-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 6px 6px 0 0;
+    color: var(--text-dim);
+    cursor: pointer;
+    font-size: 0.85rem;
+    font-weight: 600;
+    padding: 8px 12px;
+}
+
+.panel-tab:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+}
+
+.panel-tab.active {
+    border-bottom-color: var(--accent);
+    color: var(--text);
+}
+
+.panel-close {
+    margin-left: auto;
+    margin-bottom: 6px;
 }
 
 .dev-dot {
@@ -374,18 +404,7 @@ body {
     color: var(--text-dim);
 }
 
-/* ---- Diff review panel ---- */
-
-.diff-panel {
-    width: 480px;
-    max-width: 45vw;
-    flex-shrink: 0;
-    display: flex;
-    flex-direction: column;
-    background: var(--bg-panel);
-    border-left: 1px solid var(--border);
-    min-width: 0;
-}
+/* ---- Diff review tab ---- */
 
 .diff-header {
     display: flex;
@@ -393,10 +412,6 @@ body {
     gap: 10px;
     padding: 10px 14px;
     border-bottom: 1px solid var(--border);
-}
-
-.diff-title {
-    font-weight: 600;
 }
 
 .diff-totals {
@@ -934,7 +949,7 @@ body {
         z-index: 25;
     }
 
-    .diff-panel {
+    .side-panel {
         position: fixed;
         inset: 0;
         width: 100%;
@@ -970,7 +985,7 @@ body {
 }
 
 @media (max-width: 420px) {
-    .diff-toggle-label {
+    .panel-toggle-label {
         display: none;
     }
 

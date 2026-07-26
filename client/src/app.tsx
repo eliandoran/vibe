@@ -30,10 +30,11 @@ export function App() {
     const [, setTick] = useState(0);
     const bump = () => setTick(t => t + 1);
     const [sidebarOpen, setSidebarOpen] = useState(false);
-    const [diffOpen, setDiffOpen] = useState(false);
+    // The right side panel: closed, or open on one of its tabs.
+    const [panelOpen, setPanelOpen] = useState(false);
+    const [panelTab, setPanelTab] = useState<"dev" | "diff">("diff");
     const [diff, setDiff] = useState<DiffResponse | null>(null);
     const [diffLoading, setDiffLoading] = useState(false);
-    const [devOpen, setDevOpen] = useState(false);
     const [devStatus, setDevStatus] = useState<DevServerStatus | null>(null);
     const abortRef = useRef<AbortController | null>(null);
     // Set while aborting the SSE fetch to *detach* (switch away) rather than to
@@ -56,24 +57,21 @@ export function App() {
         }
     }, []);
 
-    const toggleDiff = useCallback(() => {
-        setDiffOpen(open => {
-            if (!open) {
-                setDevOpen(false);
+    const togglePanel = useCallback(() => {
+        setPanelOpen(open => {
+            if (!open && panelTab === "diff") {
                 loadDiff().catch(() => {});
             }
             return !open;
         });
-    }, [loadDiff]);
+    }, [panelTab, loadDiff]);
 
-    const toggleDev = useCallback(() => {
-        setDevOpen(open => {
-            if (!open) {
-                setDiffOpen(false);
-            }
-            return !open;
-        });
-    }, []);
+    const selectTab = useCallback((tab: "dev" | "diff") => {
+        setPanelTab(tab);
+        if (tab === "diff") {
+            loadDiff().catch(() => {});
+        }
+    }, [loadDiff]);
 
     const refreshDevStatus = useCallback(async () => {
         try {
@@ -83,15 +81,16 @@ export function App() {
         }
     }, []);
 
-    // Poll the dev-server status: slowly in the background (the chip), faster
-    // while the panel is open or the process is between states.
+    // Poll the dev-server status: slowly in the background (the toggle's status
+    // dot), faster while its tab is showing or the process is between states.
+    const devWatching = panelOpen && panelTab === "dev";
     useEffect(() => {
         refreshDevStatus().catch(() => {});
         const transitioning = devStatus?.state === "starting" || devStatus?.state === "stopping";
-        const interval = devOpen || transitioning ? 2000 : 8000;
+        const interval = devWatching || transitioning ? 2000 : 8000;
         const timer = window.setInterval(() => refreshDevStatus().catch(() => {}), interval);
         return () => window.clearInterval(timer);
-    }, [devOpen, devStatus?.state, refreshDevStatus]);
+    }, [devWatching, devStatus?.state, refreshDevStatus]);
 
     useEffect(() => {
         fetchWorkspace().then(w => setWorkspace(w.path)).catch(() => {});
@@ -160,13 +159,13 @@ export function App() {
         return () => window.clearInterval(timer);
     }, [streamingChatId, refreshChats]);
 
-    // Refresh the open diff panel when a live turn ends — the agent has likely
+    // Refresh the showing diff tab when a live turn ends — the agent has likely
     // just touched the working tree. Keyed on streamingChatId flipping to null.
     useEffect(() => {
-        if (diffOpen && streamingChatId === null) {
+        if (panelOpen && panelTab === "diff" && streamingChatId === null) {
             loadDiff().catch(() => {});
         }
-    }, [streamingChatId, diffOpen, loadDiff]);
+    }, [streamingChatId, panelOpen, panelTab, loadDiff]);
 
     // Detach this client's live SSE stream without stopping the turn: the server
     // keeps generating and persisting; we catch up later by polling.
@@ -343,16 +342,11 @@ export function App() {
                             onChange={e => setModel((e.target as HTMLSelectElement).value)}>
                             {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
                         </select>
-                        {devStatus?.configured && (
-                            <button class={`dev-chip ${devOpen ? "active" : ""}`}
-                                title={devChipTitle(devStatus)} onClick={toggleDev}>
-                                <span class={`dev-dot dev-dot-${devStatus.state}`} />
-                                <span class="dev-chip-label">{devChipLabel(devStatus)}</span>
-                            </button>
-                        )}
-                        <button class={`diff-toggle ${diffOpen ? "active" : ""}`}
-                            title="Review changes in the workspace" onClick={toggleDiff}>
-                            <span aria-hidden="true">±</span><span class="diff-toggle-label"> Changes</span>
+                        <button class={`panel-toggle ${panelOpen ? "active" : ""}`}
+                            title={devStatus?.configured ? devStatusTitle(devStatus) : "Dev server & changes"}
+                            onClick={togglePanel}>
+                            {devStatus?.configured && <span class={`dev-dot dev-dot-${devStatus.state}`} />}
+                            <span aria-hidden="true">▤</span><span class="panel-toggle-label"> Panel</span>
                         </button>
                         <button class="theme-toggle" title="Toggle theme" onClick={toggleTheme}>
                             {theme === "light" ? "🌙" : "☀️"}
@@ -381,28 +375,30 @@ export function App() {
                         : <button class="send" onClick={send} disabled={!input.trim()}>Send</button>}
                 </footer>
             </main>
-            {diffOpen && (
-                <DiffPanel diff={diff} loading={diffLoading}
-                    busy={viewedBusy}
-                    onCommit={() => void sendText("/commit")}
-                    onRefresh={() => loadDiff().catch(() => {})} onClose={() => setDiffOpen(false)} />
-            )}
-            {devOpen && devStatus && (
-                <DevServerPanel status={devStatus} onStatus={setDevStatus} onClose={() => setDevOpen(false)} />
+            {panelOpen && (
+                <aside class="side-panel">
+                    <header class="panel-tabs">
+                        <button class={`panel-tab ${panelTab === "dev" ? "active" : ""}`} onClick={() => selectTab("dev")}>
+                            {devStatus?.configured && <span class={`dev-dot dev-dot-${devStatus.state}`} />}
+                            Dev server
+                        </button>
+                        <button class={`panel-tab ${panelTab === "diff" ? "active" : ""}`} onClick={() => selectTab("diff")}>
+                            <span aria-hidden="true">±</span> Changes
+                        </button>
+                        <button class="diff-icon-btn panel-close" title="Close" onClick={() => setPanelOpen(false)}>×</button>
+                    </header>
+                    {panelTab === "dev"
+                        ? <DevServerView status={devStatus} onStatus={setDevStatus} />
+                        : <DiffView diff={diff} loading={diffLoading} busy={viewedBusy}
+                            onCommit={() => void sendText("/commit")}
+                            onRefresh={() => loadDiff().catch(() => {})} />}
+                </aside>
             )}
         </div>
     );
 }
 
-/** Topbar chip label: the port while running, otherwise the lifecycle state. */
-function devChipLabel(status: DevServerStatus): string {
-    if (status.state === "running") {
-        return status.port ? `:${status.port}` : "dev";
-    }
-    return status.state;
-}
-
-function devChipTitle(status: DevServerStatus): string {
+function devStatusTitle(status: DevServerStatus): string {
     const parts = [`Dev server ${status.state}`];
     if (status.command) {
         parts.push(`· ${status.command}`);
@@ -416,10 +412,9 @@ function devChipTitle(status: DevServerStatus): string {
 /** How many log lines the panel tails. */
 const DEV_LOG_LINES = 200;
 
-function DevServerPanel({ status, onStatus, onClose }: {
-    status: DevServerStatus;
+function DevServerView({ status, onStatus }: {
+    status: DevServerStatus | null;
     onStatus: (status: DevServerStatus) => void;
-    onClose: () => void;
 }) {
     const [logs, setLogs] = useState<string[] | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
@@ -463,11 +458,18 @@ function DevServerPanel({ status, onStatus, onClose }: {
         }
     }, [onStatus, loadLogs]);
 
+    if (!status?.configured) {
+        return (
+            <div class="diff-empty">
+                No dev command configured for this workspace.
+                Set <code>devCommand</code> in its <code>.vibe.json</code>.
+            </div>
+        );
+    }
     const active = status.state === "running" || status.state === "starting";
     return (
-        <aside class="diff-panel dev-panel">
+        <>
             <header class="diff-header">
-                <span class="diff-title">Dev server</span>
                 <span class={`dev-state dev-state-${status.state}`}>{status.state}</span>
                 <div class="diff-header-actions">
                     {active
@@ -478,7 +480,6 @@ function DevServerPanel({ status, onStatus, onClose }: {
                             </>
                         )
                         : <button class="dev-btn dev-btn-primary" disabled={actionBusy} onClick={() => void act(startDevServer)}>Start</button>}
-                    <button class="diff-icon-btn" title="Close" onClick={onClose}>×</button>
                 </div>
             </header>
             <div class="dev-meta">
@@ -505,17 +506,16 @@ function DevServerPanel({ status, onStatus, onClose }: {
                 }}>
                 {logs === null ? "Loading…" : logs.length > 0 ? logs.join("\n") : "(no output captured yet)"}
             </pre>
-        </aside>
+        </>
     );
 }
 
-function DiffPanel({ diff, loading, busy, onCommit, onRefresh, onClose }: {
+function DiffView({ diff, loading, busy, onCommit, onRefresh }: {
     diff: DiffResponse | null;
     loading: boolean;
     busy: boolean;
     onCommit: () => void;
     onRefresh: () => void;
-    onClose: () => void;
 }) {
     const files = diff?.files ?? [];
     const totals = files.reduce(
@@ -525,23 +525,23 @@ function DiffPanel({ diff, loading, busy, onCommit, onRefresh, onClose }: {
     // Committing sends a turn, so it needs an idle chat, a repo, and changes.
     const canCommit = !busy && !loading && diff?.isRepo === true && files.length > 0;
     return (
-        <aside class="diff-panel">
+        <>
             <header class="diff-header">
-                <span class="diff-title">Changes</span>
-                {files.length > 0 && (
-                    <span class="diff-totals">
-                        {files.length} file{files.length === 1 ? "" : "s"}
-                        {" · "}<span class="diff-add">+{totals.add}</span>{" "}
-                        <span class="diff-del">−{totals.del}</span>
-                    </span>
-                )}
+                {files.length > 0
+                    ? (
+                        <span class="diff-totals">
+                            {files.length} file{files.length === 1 ? "" : "s"}
+                            {" · "}<span class="diff-add">+{totals.add}</span>{" "}
+                            <span class="diff-del">−{totals.del}</span>
+                        </span>
+                    )
+                    : <span class="diff-totals">No changes</span>}
                 <div class="diff-header-actions">
                     <button class="diff-commit-btn" onClick={onCommit} disabled={!canCommit}
                         title={busy ? "Wait for the current turn to finish" : "Ask the agent to commit these changes"}>
                         Commit
                     </button>
                     <button class="diff-icon-btn" title="Refresh" onClick={onRefresh} disabled={loading}>⟳</button>
-                    <button class="diff-icon-btn" title="Close" onClick={onClose}>×</button>
                 </div>
             </header>
             <div class="diff-body">
@@ -554,7 +554,7 @@ function DiffPanel({ diff, loading, busy, onCommit, onRefresh, onClose }: {
                 )}
                 {files.map(f => <DiffFileView key={(f.oldPath ?? "") + f.path} file={f} />)}
             </div>
-        </aside>
+        </>
     );
 }
 
