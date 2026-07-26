@@ -12,10 +12,10 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 
 import type { StoredChat, StreamChunk, StreamRequest } from "../shared/protocol.ts";
-import { MODELS } from "./agent.ts";
 import { CLIENT_DIST_DIR, DATA_DIR, ensureDataDirs, PORT, WORKSPACE_DIR } from "./config.ts";
 import { autostartDevServer, getDevServerLogs, getDevServerStatus, restartDevServer, startDevServer, stopAllDevServers, stopDevServer } from "./devserver.ts";
 import { getWorkspaceDiff, readImageBlob } from "./git.ts";
+import { getModels } from "./models.ts";
 import { startPreviewProxy } from "./preview.ts";
 import { isGenerating, startTurn, stopTurn } from "./runner.ts";
 import { forgetSession } from "./sessions.ts";
@@ -33,8 +33,8 @@ app.get("/api/workspace", (_req, res) => {
     res.json({ path: WORKSPACE_DIR });
 });
 
-app.get("/api/models", (_req, res) => {
-    res.json({ models: MODELS });
+app.get("/api/models", async (_req, res) => {
+    res.json({ models: await getModels() });
 });
 
 // Claude subscription usage (the `/usage` view) for the sidebar meter. The

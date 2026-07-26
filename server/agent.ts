@@ -21,23 +21,13 @@ import { type Options as AgentOptions, query, type SDKAssistantMessage, type SDK
 import { spawn as nodeSpawn } from "node:child_process";
 import { createHash } from "node:crypto";
 
-import type { ChatMessage, ModelOption, StreamChunk } from "../shared/protocol.ts";
+import type { ChatMessage, StreamChunk } from "../shared/protocol.ts";
 import { resolveClaudeBinaryPath } from "./claude_binary.ts";
 import { expandCommand } from "./commands.ts";
 import { PORT, WORKSPACE_DIR } from "./config.ts";
 import { getDevServerStatus } from "./devserver.ts";
+import { getDefaultModelId, getModelName } from "./models.ts";
 import { getSession, rememberSession } from "./sessions.ts";
-
-/**
- * Curated subscription models, mirroring Claude Code's own `/model` picker.
- * Kept static for simplicity — the SDK accepts any of these ids.
- */
-export const MODELS: ModelOption[] = [
-    { id: "claude-fable-5", name: "Claude Fable 5" },
-    { id: "claude-opus-4-8", name: "Claude Opus 4.8" },
-    { id: "claude-sonnet-5", name: "Claude Sonnet 5", isDefault: true },
-    { id: "claude-haiku-4-5-20251001", name: "Claude Haiku 4.5" }
-];
 
 /** Upper bound on assistant↔tool round-trips within one chat turn. */
 const MAX_TURNS = 250;
@@ -83,8 +73,8 @@ export async function* runTurn(messages: ChatMessage[], config: TurnConfig): Asy
     const onAbort = () => abortController.abort();
     config.signal?.addEventListener("abort", onAbort, { once: true });
 
-    const model = config.model || MODELS.find(m => m.isDefault)?.id;
-    const modelDisplayName = MODELS.find(m => m.id === model)?.name ?? model;
+    const model = config.model || await getDefaultModelId();
+    const modelDisplayName = await getModelName(model) ?? model;
     let sessionId: string | undefined;
     let assistantText = "";
     // tool_use id → name, for labelling results; also serves as the guard
