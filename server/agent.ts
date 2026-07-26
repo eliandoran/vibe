@@ -243,8 +243,21 @@ async function buildBaseOptions(): Promise<AgentOptions> {
         // bundled executable when none is found.
         ...(binaryPath ? { pathToClaudeCodeExecutable: binaryPath } : {}),
         cwd: WORKSPACE_DIR,
-        // The standard Claude Code system prompt — this is a coding agent.
-        systemPrompt: { type: "preset", preset: "claude_code" },
+        // The standard Claude Code system prompt — this is a coding agent —
+        // plus a guardrail: leave committing to the user (the Commit button /
+        // `/commit`), so review happens before anything lands in git history.
+        // On a `/commit` turn the agent sees an explicit request to commit, so
+        // this same rule permits it there without any special-casing.
+        systemPrompt: {
+            type: "preset",
+            preset: "claude_code",
+            append:
+                "Version control: do NOT create git commits or run `git commit` " +
+                "/ `git push` on your own initiative. Edit and create files " +
+                "freely, but leave committing to the user so they can review the " +
+                "diff first. Only commit when the user's message explicitly asks " +
+                "you to."
+        },
         // Load the workspace repo's CLAUDE.md, skills, and settings, plus the
         // machine user's own configuration.
         settingSources: ["user", "project", "local"],
