@@ -18,6 +18,13 @@ export const DATA_DIR = path.resolve(process.env.VIBE_DATA_DIR ?? path.join(proj
 
 export const PORT = Number(process.env.VIBE_PORT ?? 3300);
 
+/**
+ * Port of the dev-server preview proxy (see preview.ts). PORT + 2 by default:
+ * +1 is taken by the self-hosting dev instance's API (.vibe.json), and a fixed
+ * offset keeps a prod + dev pair collision-free (3300/3302 vs 3301/3303).
+ */
+export const PREVIEW_PORT = Number(process.env.VIBE_PREVIEW_PORT ?? PORT + 2);
+
 /** Directory the built client is served from. */
 export const CLIENT_DIST_DIR = path.join(projectRoot, "client", "dist");
 

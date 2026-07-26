@@ -162,6 +162,13 @@ export interface DevServerStatus {
     url?: string;
     /** File the process output is teed to — readable by the agent. */
     logPath?: string;
+    /**
+     * Port of vibe's preview proxy, which forwards to the dev server. The
+     * client builds the iframe URL from its own hostname plus this port, so
+     * the preview works from other devices even when the dev server itself
+     * only listens on loopback.
+     */
+    previewPort?: number;
     startedAt?: string;
     /** Details of the most recent process exit, if any. */
     lastExit?: { code: number | null; signal: string | null; at: string };

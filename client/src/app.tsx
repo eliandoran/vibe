@@ -13,6 +13,8 @@ function getInitialTheme(): "light" | "dark" {
 /** How often a reopened, still-generating chat re-fetches persisted state. */
 const POLL_INTERVAL_MS = 1000;
 
+type PanelTab = "dev" | "preview" | "diff";
+
 export function App() {
     const [theme, setTheme] = useState<"light" | "dark">(getInitialTheme);
     const [workspace, setWorkspace] = useState("");
@@ -32,7 +34,7 @@ export function App() {
     const [sidebarOpen, setSidebarOpen] = useState(false);
     // The right side panel: closed, or open on one of its tabs.
     const [panelOpen, setPanelOpen] = useState(false);
-    const [panelTab, setPanelTab] = useState<"dev" | "diff">("diff");
+    const [panelTab, setPanelTab] = useState<PanelTab>("diff");
     const [diff, setDiff] = useState<DiffResponse | null>(null);
     const [diffLoading, setDiffLoading] = useState(false);
     const [devStatus, setDevStatus] = useState<DevServerStatus | null>(null);
@@ -66,7 +68,7 @@ export function App() {
         });
     }, [panelTab, loadDiff]);
 
-    const selectTab = useCallback((tab: "dev" | "diff") => {
+    const selectTab = useCallback((tab: PanelTab) => {
         setPanelTab(tab);
         if (tab === "diff") {
             loadDiff().catch(() => {});
@@ -378,22 +380,27 @@ export function App() {
                 </footer>
             </main>
             {panelOpen && (
-                <aside class="side-panel">
+                <aside class={`side-panel ${panelTab === "preview" ? "wide" : ""}`}>
                     <header class="panel-tabs">
                         <button class={`panel-tab ${panelTab === "dev" ? "active" : ""}`} onClick={() => selectTab("dev")}>
                             {devStatus?.configured && <span class={`dev-dot dev-dot-${devStatus.state}`} />}
                             Dev server
+                        </button>
+                        <button class={`panel-tab ${panelTab === "preview" ? "active" : ""}`} onClick={() => selectTab("preview")}>
+                            <span aria-hidden="true">▶</span> Preview
                         </button>
                         <button class={`panel-tab ${panelTab === "diff" ? "active" : ""}`} onClick={() => selectTab("diff")}>
                             <span aria-hidden="true">±</span> Changes
                         </button>
                         <button class="diff-icon-btn panel-close" title="Close" onClick={() => setPanelOpen(false)}>×</button>
                     </header>
-                    {panelTab === "dev"
-                        ? <DevServerView status={devStatus} onStatus={setDevStatus} />
-                        : <DiffView diff={diff} loading={diffLoading} busy={viewedBusy}
+                    {panelTab === "dev" && <DevServerView status={devStatus} onStatus={setDevStatus} />}
+                    {panelTab === "preview" && <PreviewView status={devStatus} />}
+                    {panelTab === "diff" && (
+                        <DiffView diff={diff} loading={diffLoading} busy={viewedBusy}
                             onCommit={() => void sendText("/commit")}
-                            onRefresh={() => loadDiff().catch(() => {})} />}
+                            onRefresh={() => loadDiff().catch(() => {})} />
+                    )}
                 </aside>
             )}
         </div>
@@ -409,6 +416,39 @@ function devStatusTitle(status: DevServerStatus): string {
         parts.push(`· ${status.url}`);
     }
     return parts.join(" ");
+}
+
+/**
+ * Live preview of the workspace's dev server, through vibe's preview proxy so
+ * it works even when the dev server only listens on loopback (the proxy URL is
+ * built from this page's hostname — reachable from wherever vibe itself is).
+ * While the dev server is down the proxy serves a self-refreshing waiting
+ * page, so the iframe recovers on its own once it comes up.
+ */
+function PreviewView({ status }: { status: DevServerStatus | null }) {
+    // Bumping the nonce remounts the iframe — a full reload of the app inside.
+    const [nonce, setNonce] = useState(0);
+    if (!status?.configured || status.previewPort === undefined) {
+        return (
+            <div class="diff-empty">
+                No dev command configured for this workspace.
+                Set <code>devCommand</code> in its <code>.vibe.json</code>.
+            </div>
+        );
+    }
+    const url = `http://${window.location.hostname}:${status.previewPort}/`;
+    return (
+        <>
+            <header class="diff-header">
+                <a class="preview-url" href={url} target="_blank" rel="noreferrer"
+                    title="Open the preview in its own tab">{url} ↗</a>
+                <div class="diff-header-actions">
+                    <button class="diff-icon-btn" title="Reload preview" onClick={() => setNonce(n => n + 1)}>⟳</button>
+                </div>
+            </header>
+            <iframe key={nonce} class="preview-frame" src={url} title="Dev server preview" />
+        </>
+    );
 }
 
 /** How many log lines the panel tails. */

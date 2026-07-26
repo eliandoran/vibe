@@ -27,7 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { DevServerLogsResponse, DevServerStatus } from "../shared/protocol.ts";
-import { DATA_DIR, DEV_AUTOSTART, DEV_COMMAND, DEV_PORT } from "./config.ts";
+import { DATA_DIR, DEV_AUTOSTART, DEV_COMMAND, DEV_PORT, PREVIEW_PORT } from "./config.ts";
 
 /** Max lines kept in the in-memory ring buffer for the logs API. */
 const MAX_LOG_LINES = 2000;
@@ -348,7 +348,7 @@ function statusOf(m: Managed | undefined, dir: string): DevServerStatus {
     return {
         workspace: dir,
         configured: config !== undefined,
-        ...(config ? { command: config.command } : {}),
+        ...(config ? { command: config.command, previewPort: PREVIEW_PORT } : {}),
         state: m?.state ?? "stopped",
         ...(m?.child?.pid !== undefined ? { pid: m.child.pid } : {}),
         ...(port !== undefined ? { port } : {}),

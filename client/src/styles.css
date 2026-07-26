@@ -404,6 +404,36 @@ body {
     color: var(--text-dim);
 }
 
+/* ---- Preview tab ---- */
+
+/* The preview needs real estate; the log/diff tabs are fine narrower. */
+.side-panel.wide {
+    width: 60vw;
+    max-width: 60vw;
+}
+
+.preview-url {
+    color: var(--text-dim);
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 0.8rem;
+    text-decoration: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.preview-url:hover {
+    color: var(--accent);
+    text-decoration: underline;
+}
+
+.preview-frame {
+    flex: 1;
+    border: 0;
+    width: 100%;
+    background: var(--bg);
+}
+
 /* ---- Diff review tab ---- */
 
 .diff-header {
@@ -956,7 +986,9 @@ body {
         z-index: 25;
     }
 
-    .side-panel {
+    /* .wide included: its 60vw would out-rank this rule on specificity. */
+    .side-panel,
+    .side-panel.wide {
         position: fixed;
         inset: 0;
         width: 100%;

@@ -16,6 +16,7 @@ import { MODELS } from "./agent.ts";
 import { CLIENT_DIST_DIR, DATA_DIR, ensureDataDirs, PORT, WORKSPACE_DIR } from "./config.ts";
 import { autostartDevServer, getDevServerLogs, getDevServerStatus, restartDevServer, startDevServer, stopAllDevServers, stopDevServer } from "./devserver.ts";
 import { getWorkspaceDiff, readImageBlob } from "./git.ts";
+import { startPreviewProxy } from "./preview.ts";
 import { isGenerating, startTurn, stopTurn } from "./runner.ts";
 import { forgetSession } from "./sessions.ts";
 import { deleteChat, getChat, listChats, saveChat } from "./store.ts";
@@ -228,6 +229,7 @@ app.listen(PORT, () => {
     console.log(`[vibe] workspace: ${WORKSPACE_DIR}`);
     console.log(`[vibe] data dir:  ${DATA_DIR}`);
     autostartDevServer(WORKSPACE_DIR);
+    startPreviewProxy();
 });
 
 // Dev-server children run detached (own process group) and would outlive us —
