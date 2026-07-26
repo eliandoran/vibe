@@ -1,0 +1,5 @@
+{
+    "devCommand": "VIBE_PORT=3301 VIBE_DATA_DIR=data-dev npm run dev",
+    "devPort": 5173,
+    "devAutostart": false
+}
