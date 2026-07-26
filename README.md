@@ -77,7 +77,9 @@ Open http://localhost:5173 (dev) or http://localhost:3300 (prod).
   their repo. The dev panel, preview, and the agent's restart endpoints all
   follow the viewed chat's workspace, and each workspace gets its own preview
   proxy on the next free port above `VIBE_PREVIEW_PORT` (dev servers of
-  deleted chats are stopped automatically).
+  deleted chats are stopped automatically). Workspaces without a `.vibe.json`
+  get a system-prompt note describing the format, so the agent can write one
+  for a repo vibe has not seen before.
 
 ## Layout
 

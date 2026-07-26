@@ -290,17 +290,41 @@ async function buildBaseOptions(cwd: string, chatId: string): Promise<AgentOptio
  * running instance while debugging. The vibe API is unauthenticated on
  * localhost, so restart/start are exposed to the agent as plain curl calls.
  *
+ * When the workspace has no dev server configured, the note instead documents
+ * the `.vibe.json` format so the agent can write one itself — a repo vibe has
+ * never seen before is otherwise stuck without a preview, and the agent is the
+ * one that can read package.json/Makefile and tell what the dev command is.
+ *
  * Dev servers are workspace-scoped: each chat's workspace (shared repo or
  * worktree) may have its own, so the curl endpoints carry the chatId that the
  * API resolves back to this turn's workspace directory.
  */
 function buildDevServerNote(cwd: string, chatId: string): string {
     const dev = getDevServerStatus(cwd);
-    if (!dev.configured) {
-        return "";
-    }
     const api = `http://localhost:${PORT}/api/devserver`;
     const scope = `?chatId=${chatId}`;
+    if (!dev.configured) {
+        return (
+            "\n\nDev server: this workspace has none configured, so there is no " +
+            "preview and no captured output. If the user asks to run, preview or " +
+            "visually verify the app — or you need the app running to check your " +
+            "own change — work out how this repo is normally started (package.json " +
+            "scripts, Makefile, README) and write `.vibe.json` in the workspace " +
+            'root: `{ "devCommand": "npm run dev", "devPort": 5173, "devAutostart": true }`. ' +
+            "`devCommand` (required) is a shell command line run from the workspace " +
+            "root; it must stay in the foreground — no `&`, no daemon flag — since " +
+            "vibe supervises the process and captures its stdout/stderr. `devPort` " +
+            "(optional) is the port the app is previewed on; vibe also exports it as " +
+            "`PORT` to the command, and without it the port is guessed from the " +
+            "command's output — set it explicitly when the command starts several " +
+            "processes, naming the one serving the UI. `devAutostart` (optional, " +
+            "default true) starts the server when vibe boots. Ask the user before " +
+            "guessing at a command that has side effects (migrations, deploys). " +
+            `Once the file exists, start it with: curl -s -X POST "${api}/start${scope}" ` +
+            "— never spawn a dev server with your own Bash tool; the response " +
+            "reports the log path to read for compile errors and stack traces."
+        );
+    }
     if (dev.state === "running" || dev.state === "starting") {
         return (
             `\n\nDev server: vibe manages this workspace's dev server (\`${dev.command}\`); ` +
