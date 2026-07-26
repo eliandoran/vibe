@@ -3,7 +3,7 @@
  * `apps/client/src/services/llm_chat.ts` (streamChatCompletion).
  */
 
-import type { ChatMessage, ChatSummary, ModelOption, StoredChat, StreamChunk } from "../../shared/protocol.ts";
+import type { ChatMessage, ChatSummary, DiffResponse, ModelOption, StoredChat, StreamChunk } from "../../shared/protocol.ts";
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, init);
@@ -16,6 +16,7 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 export const fetchWorkspace = () => json<{ path: string }>("/api/workspace");
 export const fetchModels = () => json<{ models: ModelOption[] }>("/api/models");
 export const fetchChats = () => json<{ chats: ChatSummary[] }>("/api/chats");
+export const fetchDiff = () => json<DiffResponse>("/api/diff");
 export const fetchChat = (id: string) => json<StoredChat>(`/api/chats/${id}`);
 export const createChat = (model?: string) =>
     json<StoredChat>("/api/chats", {

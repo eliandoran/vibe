@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
-import type { ChatSummary, ContentBlock, ModelOption, StoredChat, StoredMessage, ToolCallBlock } from "../../shared/protocol.ts";
+import type { ChatSummary, ContentBlock, DiffFile, DiffResponse, ModelOption, StoredChat, StoredMessage, ToolCallBlock } from "../../shared/protocol.ts";
 import { messageText } from "../../shared/protocol.ts";
 import { applyChunk, newAssistantMessage } from "../../shared/assembly.ts";
-import { createChat, fetchChat, fetchChats, fetchModels, fetchWorkspace, removeChat, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
+import { createChat, fetchChat, fetchChats, fetchDiff, fetchModels, fetchWorkspace, removeChat, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
 import { renderMarkdown } from "./markdown.ts";
 
 function getInitialTheme(): "light" | "dark" {
@@ -29,6 +29,9 @@ export function App() {
     const liveMessage = useRef<StoredMessage | null>(null);
     const [, setTick] = useState(0);
     const bump = () => setTick(t => t + 1);
+    const [diffOpen, setDiffOpen] = useState(false);
+    const [diff, setDiff] = useState<DiffResponse | null>(null);
+    const [diffLoading, setDiffLoading] = useState(false);
     const abortRef = useRef<AbortController | null>(null);
     // Set while aborting the SSE fetch to *detach* (switch away) rather than to
     // stop the turn — tells finalize() not to clobber the newly-opened chat.
@@ -38,6 +41,26 @@ export function App() {
     const refreshChats = useCallback(async () => {
         setChats((await fetchChats()).chats);
     }, []);
+
+    const loadDiff = useCallback(async () => {
+        setDiffLoading(true);
+        try {
+            setDiff(await fetchDiff());
+        } catch {
+            setDiff({ isRepo: true, files: [] });
+        } finally {
+            setDiffLoading(false);
+        }
+    }, []);
+
+    const toggleDiff = useCallback(() => {
+        setDiffOpen(open => {
+            if (!open) {
+                loadDiff().catch(() => {});
+            }
+            return !open;
+        });
+    }, [loadDiff]);
 
     useEffect(() => {
         fetchWorkspace().then(w => setWorkspace(w.path)).catch(() => {});
@@ -96,6 +119,14 @@ export function App() {
         const timer = window.setInterval(() => refreshChats().catch(() => {}), 3000);
         return () => window.clearInterval(timer);
     }, [streamingChatId, refreshChats]);
+
+    // Refresh the open diff panel when a live turn ends — the agent has likely
+    // just touched the working tree. Keyed on streamingChatId flipping to null.
+    useEffect(() => {
+        if (diffOpen && streamingChatId === null) {
+            loadDiff().catch(() => {});
+        }
+    }, [streamingChatId, diffOpen, loadDiff]);
 
     // Detach this client's live SSE stream without stopping the turn: the server
     // keeps generating and persisting; we catch up later by polling.
@@ -258,6 +289,10 @@ export function App() {
                             onChange={e => setModel((e.target as HTMLSelectElement).value)}>
                             {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
                         </select>
+                        <button class={`diff-toggle ${diffOpen ? "active" : ""}`}
+                            title="Review changes in the workspace" onClick={toggleDiff}>
+                            ± Changes
+                        </button>
                         <button class="theme-toggle" title="Toggle theme" onClick={toggleTheme}>
                             {theme === "light" ? "🌙" : "☀️"}
                         </button>
@@ -285,7 +320,90 @@ export function App() {
                         : <button class="send" onClick={send} disabled={!input.trim()}>Send</button>}
                 </footer>
             </main>
+            {diffOpen && (
+                <DiffPanel diff={diff} loading={diffLoading}
+                    onRefresh={() => loadDiff().catch(() => {})} onClose={() => setDiffOpen(false)} />
+            )}
         </div>
+    );
+}
+
+function DiffPanel({ diff, loading, onRefresh, onClose }: {
+    diff: DiffResponse | null;
+    loading: boolean;
+    onRefresh: () => void;
+    onClose: () => void;
+}) {
+    const files = diff?.files ?? [];
+    const totals = files.reduce(
+        (acc, f) => ({ add: acc.add + f.additions, del: acc.del + f.deletions }),
+        { add: 0, del: 0 }
+    );
+    return (
+        <aside class="diff-panel">
+            <header class="diff-header">
+                <span class="diff-title">Changes</span>
+                {files.length > 0 && (
+                    <span class="diff-totals">
+                        {files.length} file{files.length === 1 ? "" : "s"}
+                        {" · "}<span class="diff-add">+{totals.add}</span>{" "}
+                        <span class="diff-del">−{totals.del}</span>
+                    </span>
+                )}
+                <div class="diff-header-actions">
+                    <button class="diff-icon-btn" title="Refresh" onClick={onRefresh} disabled={loading}>⟳</button>
+                    <button class="diff-icon-btn" title="Close" onClick={onClose}>×</button>
+                </div>
+            </header>
+            <div class="diff-body">
+                {loading && files.length === 0 && <div class="diff-empty">Loading…</div>}
+                {!loading && diff && !diff.isRepo && (
+                    <div class="diff-empty">The workspace is not a git repository.</div>
+                )}
+                {!loading && diff?.isRepo && files.length === 0 && (
+                    <div class="diff-empty">No changes in the working tree.</div>
+                )}
+                {files.map(f => <DiffFileView key={(f.oldPath ?? "") + f.path} file={f} />)}
+            </div>
+        </aside>
+    );
+}
+
+/** Status → single-letter badge. */
+const STATUS_BADGE: Record<DiffFile["status"], string> = {
+    added: "A", modified: "M", deleted: "D", renamed: "R", untracked: "U"
+};
+
+function DiffFileView({ file }: { file: DiffFile }) {
+    return (
+        <details class="diff-file" open>
+            <summary>
+                <span class={`diff-badge diff-badge-${file.status}`}>{STATUS_BADGE[file.status]}</span>
+                <span class="diff-path" title={file.path}>
+                    {file.oldPath && file.oldPath !== file.path && (
+                        <span class="diff-oldpath">{file.oldPath} → </span>
+                    )}
+                    {file.path}
+                </span>
+                <span class="diff-file-stat">
+                    {file.additions > 0 && <span class="diff-add">+{file.additions}</span>}
+                    {file.deletions > 0 && <span class="diff-del">−{file.deletions}</span>}
+                </span>
+            </summary>
+            {file.binary
+                ? <div class="diff-binary">Binary file not shown.</div>
+                : file.hunks.map((h, i) => (
+                    <div class="diff-hunk" key={i}>
+                        <div class="diff-hunk-header">{h.header}</div>
+                        {h.lines.map((l, j) => (
+                            <div key={j} class={`diff-line diff-line-${l.kind}`}>
+                                <span class="diff-marker">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span>
+                                <span class="diff-content">{l.content || " "}</span>
+                            </div>
+                        ))}
+                    </div>
+                ))}
+        </details>
     );
 }
 

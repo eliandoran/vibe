@@ -99,6 +99,46 @@ export interface ToolCallBlock {
     isError?: boolean;
 }
 
+// ---- Git diff review ------------------------------------------------------
+
+/** One line inside a diff hunk. */
+export interface DiffLine {
+    kind: "add" | "del" | "context";
+    /** Line text without the leading +/-/space marker. */
+    content: string;
+}
+
+/** A contiguous change block within a file. */
+export interface DiffHunk {
+    /** The `@@ -a,b +c,d @@` header, section heading included. */
+    header: string;
+    lines: DiffLine[];
+}
+
+/** The change status of a file in the working tree, relative to HEAD. */
+export type DiffStatus = "added" | "modified" | "deleted" | "renamed" | "untracked";
+
+/** A single changed file in the workspace diff. */
+export interface DiffFile {
+    /** Current path (new path for renames; old path for deletions). */
+    path: string;
+    /** Previous path, present only for renames. */
+    oldPath?: string;
+    status: DiffStatus;
+    additions: number;
+    deletions: number;
+    /** True when git reports a binary change; `hunks` is then empty. */
+    binary: boolean;
+    hunks: DiffHunk[];
+}
+
+/** Response of `GET /api/diff` — the workspace working-tree diff vs HEAD. */
+export interface DiffResponse {
+    /** False when the workspace is not a git repository; `files` is then empty. */
+    isRepo: boolean;
+    files: DiffFile[];
+}
+
 /** Extract the plain text of a stored message (for transcripts sent to the server). */
 export function messageText(content: string | ContentBlock[]): string {
     if (typeof content === "string") {

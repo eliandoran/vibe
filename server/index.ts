@@ -14,6 +14,7 @@ import crypto from "node:crypto";
 import type { StoredChat, StreamChunk, StreamRequest } from "../shared/protocol.ts";
 import { MODELS } from "./agent.ts";
 import { CLIENT_DIST_DIR, DATA_DIR, ensureDataDirs, PORT, WORKSPACE_DIR } from "./config.ts";
+import { getWorkspaceDiff } from "./git.ts";
 import { isGenerating, startTurn, stopTurn } from "./runner.ts";
 import { forgetSession } from "./sessions.ts";
 import { deleteChat, getChat, listChats, saveChat } from "./store.ts";
@@ -31,6 +32,15 @@ app.get("/api/workspace", (_req, res) => {
 
 app.get("/api/models", (_req, res) => {
     res.json({ models: MODELS });
+});
+
+// The working-tree diff of the workspace repo vs HEAD, for the review panel.
+app.get("/api/diff", async (_req, res) => {
+    try {
+        res.json(await getWorkspaceDiff());
+    } catch (e) {
+        res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    }
 });
 
 // ---- Chat CRUD -------------------------------------------------------------
