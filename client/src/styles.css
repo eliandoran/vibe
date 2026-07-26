@@ -107,6 +107,21 @@ body {
     font-size: 0.9rem;
 }
 
+/* Pulsing dot marking a chat whose turn is generating in the background. */
+.chat-item-dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: chat-item-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes chat-item-pulse {
+    0%, 100% { opacity: 0.35; }
+    50% { opacity: 1; }
+}
+
 .chat-item-delete {
     visibility: hidden;
     border: none;

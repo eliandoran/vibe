@@ -33,6 +33,10 @@ export const updateChat = (id: string, patch: Partial<StoredChat>) =>
 
 export const removeChat = (id: string) => json<{ ok: boolean }>(`/api/chats/${id}`, { method: "DELETE" });
 
+/** Ask the server to stop a turn generating in the background. */
+export const stopTurn = (id: string) =>
+    json<{ stopped: boolean }>(`/api/chats/${id}/stop`, { method: "POST" });
+
 /**
  * Stream one chat turn over Server-Sent Events, delivering each protocol chunk
  * to `onChunk`. Connection/transport failures are surfaced as synthetic `error`

@@ -56,6 +56,12 @@ export interface ChatSummary {
     id: string;
     title: string;
     updatedAt: string;
+    /**
+     * True while a turn is generating for this chat on the server. This is a
+     * live, in-memory annotation the API adds to responses — it is never stored
+     * on disk. The client uses it to show activity and to poll for updates.
+     */
+    generating?: boolean;
 }
 
 /** Full stored chat, as returned by `GET /api/chats/:id`. */

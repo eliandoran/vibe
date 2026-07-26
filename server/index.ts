@@ -11,10 +11,10 @@ import express from "express";
 import fs from "node:fs";
 import crypto from "node:crypto";
 
-import type { ContentBlock, StoredChat, StoredMessage, StreamRequest } from "../shared/protocol.ts";
-import { applyChunk, newAssistantMessage } from "../shared/assembly.ts";
-import { MODELS, runTurn } from "./agent.ts";
+import type { StoredChat, StreamChunk, StreamRequest } from "../shared/protocol.ts";
+import { MODELS } from "./agent.ts";
 import { CLIENT_DIST_DIR, DATA_DIR, ensureDataDirs, PORT, WORKSPACE_DIR } from "./config.ts";
+import { isGenerating, startTurn, stopTurn } from "./runner.ts";
 import { forgetSession } from "./sessions.ts";
 import { deleteChat, getChat, listChats, saveChat } from "./store.ts";
 
@@ -36,7 +36,9 @@ app.get("/api/models", (_req, res) => {
 // ---- Chat CRUD -------------------------------------------------------------
 
 app.get("/api/chats", (_req, res) => {
-    res.json({ chats: listChats() });
+    // `generating` is a live, in-memory annotation — never persisted — so the
+    // client can show activity dots and decide whether to poll for updates.
+    res.json({ chats: listChats().map(c => ({ ...c, generating: isGenerating(c.id) })) });
 });
 
 app.post("/api/chats", (req, res) => {
@@ -58,7 +60,7 @@ app.get("/api/chats/:id", (req, res) => {
         res.status(404).json({ error: "Chat not found" });
         return;
     }
-    res.json(chat);
+    res.json({ ...chat, generating: isGenerating(chat.id) });
 });
 
 app.put("/api/chats/:id", (req, res) => {
@@ -80,6 +82,9 @@ app.put("/api/chats/:id", (req, res) => {
 });
 
 app.delete("/api/chats/:id", (req, res) => {
+    // Stop-and-discard first so a turn in flight can't re-save the file we're
+    // about to remove.
+    stopTurn(req.params.id, true);
     deleteChat(req.params.id);
     forgetSession(req.params.id);
     res.json({ ok: true });
@@ -94,10 +99,7 @@ app.delete("/api/chats/:id", (req, res) => {
  * data: {"type":"text","content":"Hello"}
  * data: {"type":"done"}
  */
-/** Persist the accumulating turn at most this often while streaming (ms). */
-const SAVE_THROTTLE_MS = 750;
-
-app.post("/api/chat/stream", async (req, res) => {
+app.post("/api/chat/stream", (req, res) => {
     const { messages, chatId, model } = req.body as StreamRequest;
 
     if (!Array.isArray(messages) || messages.length === 0 || typeof chatId !== "string" || !chatId) {
@@ -114,33 +116,10 @@ app.post("/api/chat/stream", async (req, res) => {
         res.status(404).json({ error: "Chat not found" });
         return;
     }
-
-    // The server owns persistence for this turn: append the user message now
-    // (so a mid-stream refresh keeps it), then fold the streamed reply into an
-    // assistant message that is saved as it grows. `finalize()` in the client
-    // no longer writes anything back.
-    chat.messages.push({ role: "user", content: lastMessage.content });
-    if (chat.title === "New chat") {
-        chat.title = lastMessage.content.slice(0, 60);
+    if (isGenerating(chatId)) {
+        res.status(409).json({ error: "A turn is already in progress for this chat." });
+        return;
     }
-    const assistant: StoredMessage = newAssistantMessage();
-    chat.messages.push(assistant);
-
-    let lastSave = 0;
-    const persist = (force: boolean): void => {
-        const now = Date.now();
-        if (!force && now - lastSave < SAVE_THROTTLE_MS) {
-            return;
-        }
-        lastSave = now;
-        chat.updatedAt = new Date().toISOString();
-        try {
-            saveChat(chat);
-        } catch (error) {
-            console.error("[vibe] failed to persist chat:", error);
-        }
-    };
-    persist(true); // durable user message before the agent even starts
 
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -148,32 +127,21 @@ app.post("/api/chat/stream", async (req, res) => {
     res.setHeader("X-Accel-Buffering", "no");
     res.flushHeaders();
 
-    // Abort the underlying agent turn when the client disconnects mid-stream.
-    const abortController = new AbortController();
-    res.on("close", () => abortController.abort());
+    // The turn runs in the background and persists itself; this request is only
+    // a live viewer of it. Closing the socket (refresh, or switching to another
+    // chat) detaches the viewer but does NOT stop generation — that requires an
+    // explicit POST /api/chats/:id/stop. A reopened page catches up by polling.
+    const turn = startTurn(chat, messages, model);
+    const unsubscribe = turn.subscribe({
+        write: (chunk: StreamChunk) => res.write(`data: ${JSON.stringify(chunk)}\n\n`),
+        end: () => res.end()
+    });
+    res.on("close", unsubscribe);
+});
 
-    try {
-        for await (const chunk of runTurn(messages, { chatId, model, signal: abortController.signal })) {
-            if (chunk.type === "error") {
-                console.error(`[vibe] stream error: ${chunk.error}`);
-            }
-            applyChunk(assistant, chunk);
-            persist(false);
-            res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-        }
-    } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        console.error("[vibe] stream failed:", error);
-        assistant.error = message;
-        res.write(`data: ${JSON.stringify({ type: "error", error: message })}\n\n`);
-    } finally {
-        // Match the client's placeholder so a reloaded chat renders identically.
-        if ((assistant.content as ContentBlock[]).length === 0 && !assistant.error) {
-            (assistant.content as ContentBlock[]).push({ type: "text", content: "*(stopped before any output)*" });
-        }
-        persist(true);
-        res.end();
-    }
+/** Stop a turn that is generating in the background (the client's Stop button). */
+app.post("/api/chats/:id/stop", (req, res) => {
+    res.json({ stopped: stopTurn(req.params.id) });
 });
 
 // ---- Static client ---------------------------------------------------------

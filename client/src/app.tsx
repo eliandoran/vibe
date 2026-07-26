@@ -3,12 +3,15 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { ChatSummary, ContentBlock, ModelOption, StoredChat, StoredMessage, ToolCallBlock } from "../../shared/protocol.ts";
 import { messageText } from "../../shared/protocol.ts";
 import { applyChunk, newAssistantMessage } from "../../shared/assembly.ts";
-import { createChat, fetchChat, fetchChats, fetchModels, fetchWorkspace, removeChat, streamTurn, updateChat } from "./api.ts";
+import { createChat, fetchChat, fetchChats, fetchModels, fetchWorkspace, removeChat, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
 import { renderMarkdown } from "./markdown.ts";
 
 function getInitialTheme(): "light" | "dark" {
     return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
 }
+
+/** How often a reopened, still-generating chat re-fetches persisted state. */
+const POLL_INTERVAL_MS = 1000;
 
 export function App() {
     const [theme, setTheme] = useState<"light" | "dark">(getInitialTheme);
@@ -18,13 +21,18 @@ export function App() {
     const [chat, setChat] = useState<StoredChat | null>(null);
     const [pendingModel, setPendingModel] = useState<string | undefined>(undefined);
     const [input, setInput] = useState("");
-    const [streaming, setStreaming] = useState(false);
+    // chatId whose turn this client is live-streaming over SSE, or null. Only
+    // the viewed chat is ever streamed live; navigating away detaches (below).
+    const [streamingChatId, setStreamingChatId] = useState<string | null>(null);
     // The in-flight assistant message lives in a ref (mutated per chunk); the
     // tick counter forces a re-render after each mutation.
     const liveMessage = useRef<StoredMessage | null>(null);
     const [, setTick] = useState(0);
     const bump = () => setTick(t => t + 1);
     const abortRef = useRef<AbortController | null>(null);
+    // Set while aborting the SSE fetch to *detach* (switch away) rather than to
+    // stop the turn — tells finalize() not to clobber the newly-opened chat.
+    const detachingRef = useRef(false);
     const scrollRef = useRef<HTMLDivElement>(null);
 
     const refreshChats = useCallback(async () => {
@@ -45,32 +53,95 @@ export function App() {
         }
     });
 
-    const openChat = useCallback(async (id: string) => {
-        if (streaming) {
+    // Catch up on a chat that is generating in the background (we're viewing it,
+    // but it isn't the one streaming live here): poll persisted state until done.
+    useEffect(() => {
+        if (!chat || streamingChatId === chat.id || !chat.generating) {
             return;
         }
+        const id = chat.id;
+        let cancelled = false;
+        let timer: number | undefined;
+        const tick = async () => {
+            try {
+                const fresh = await fetchChat(id);
+                if (cancelled) {
+                    return;
+                }
+                setChat(prev => (prev && prev.id === id ? fresh : prev));
+                refreshChats().catch(() => {});
+                if (fresh.generating) {
+                    timer = window.setTimeout(tick, POLL_INTERVAL_MS);
+                }
+            } catch {
+                if (!cancelled) {
+                    timer = window.setTimeout(tick, POLL_INTERVAL_MS);
+                }
+            }
+        };
+        timer = window.setTimeout(tick, POLL_INTERVAL_MS);
+        return () => {
+            cancelled = true;
+            if (timer) {
+                window.clearTimeout(timer);
+            }
+        };
+    }, [chat?.id, chat?.generating, streamingChatId, refreshChats]);
+
+    // Keep sidebar activity dots fresh for other chats while a live turn runs.
+    useEffect(() => {
+        if (streamingChatId === null) {
+            return;
+        }
+        const timer = window.setInterval(() => refreshChats().catch(() => {}), 3000);
+        return () => window.clearInterval(timer);
+    }, [streamingChatId, refreshChats]);
+
+    // Detach this client's live SSE stream without stopping the turn: the server
+    // keeps generating and persisting; we catch up later by polling.
+    const detachLiveStream = useCallback(() => {
+        if (abortRef.current) {
+            detachingRef.current = true;
+            abortRef.current.abort();
+        }
+    }, []);
+
+    const openChat = useCallback(async (id: string) => {
+        if (id === chat?.id) {
+            return;
+        }
+        detachLiveStream();
         setChat(await fetchChat(id));
-    }, [streaming]);
+    }, [chat, detachLiveStream]);
 
     const newChat = useCallback(() => {
-        if (!streaming) {
-            setChat(null);
-        }
-    }, [streaming]);
+        detachLiveStream();
+        setChat(null);
+    }, [detachLiveStream]);
 
     const deleteChatById = useCallback(async (id: string) => {
+        if (id === streamingChatId) {
+            detachLiveStream();
+        }
         await removeChat(id);
         if (chat?.id === id) {
             setChat(null);
         }
         await refreshChats();
-    }, [chat, refreshChats]);
+    }, [chat, streamingChatId, detachLiveStream, refreshChats]);
 
-    const stop = useCallback(() => abortRef.current?.abort(), []);
+    // Stop is server-side now: the turn outlives this request, so aborting the
+    // local fetch would only detach. Ask the server to stop; the SSE (if we're
+    // viewing it) then ends normally and finalize() settles the partial reply.
+    const stop = useCallback(() => {
+        if (chat) {
+            apiStopTurn(chat.id).catch(() => {});
+        }
+    }, [chat]);
 
     const send = useCallback(async () => {
         const text = input.trim();
-        if (!text || streaming) {
+        if (!text || (chat && (streamingChatId === chat.id || chat.generating))) {
             return;
         }
 
@@ -92,24 +163,31 @@ export function App() {
         liveMessage.current = assistant;
         setChat({ ...current, messages: priorMessages });
         setInput("");
-        setStreaming(true);
+        setStreamingChatId(current.id);
 
         const abort = new AbortController();
         abortRef.current = abort;
 
-        // The server persists the turn (user + assistant) as it streams, so
-        // there is nothing to save here — just settle local state and resync
-        // the chat list to pick up the server-set title and ordering.
+        // The server persists the turn as it streams. On normal completion we
+        // just settle local state; on detach (the user switched away) we leave
+        // the now-displayed chat alone — the turn keeps running server-side and
+        // we'll pick it back up by polling if we return to it.
         const finalize = async () => {
+            const detached = detachingRef.current;
+            detachingRef.current = false;
             liveMessage.current = null;
-            setStreaming(false);
             abortRef.current = null;
-            const blocks = assistant.content as ContentBlock[];
-            if (blocks.length === 0 && !assistant.error) {
-                blocks.push({ type: "text", content: "*(stopped before any output)*" });
+            setStreamingChatId(prev => (prev === current.id ? null : prev));
+            if (!detached) {
+                const blocks = assistant.content as ContentBlock[];
+                if (blocks.length === 0 && !assistant.error) {
+                    blocks.push({ type: "text", content: "*(stopped before any output)*" });
+                }
+                const title = current.title === "New chat" ? text.slice(0, 60) : current.title;
+                setChat(prev => (prev && prev.id === current.id
+                    ? { ...current, title, messages: [...priorMessages, assistant] }
+                    : prev));
             }
-            const title = current.title === "New chat" ? text.slice(0, 60) : current.title;
-            setChat({ ...current, title, messages: [...priorMessages, assistant] });
             await refreshChats().catch(() => {});
         };
 
@@ -125,7 +203,7 @@ export function App() {
             }
             await finalize();
         }
-    }, [chat, input, streaming, refreshChats, pendingModel]);
+    }, [chat, input, streamingChatId, refreshChats, pendingModel]);
 
     const onInputKeyDown = useCallback((e: KeyboardEvent) => {
         if (e.key === "Enter" && !e.shiftKey) {
@@ -150,15 +228,19 @@ export function App() {
         updateChat(chat.id, { model }).catch(() => {});
     }, [chat]);
 
+    const liveHere = !!chat && streamingChatId === chat.id && liveMessage.current;
     const messages = chat
-        ? (liveMessage.current ? [...chat.messages, liveMessage.current] : chat.messages)
+        ? (liveHere ? [...chat.messages, liveMessage.current!] : chat.messages)
         : [];
+    // The viewed chat is busy when we're live-streaming it or the server reports
+    // it still generating in the background — either way: no new input, show Stop.
+    const viewedBusy = !!chat && (streamingChatId === chat.id || chat.generating === true);
     const defaultModel = models.find(m => m.isDefault)?.id ?? models[0]?.id;
 
     return (
         <div class="layout">
             <aside class="sidebar">
-                <button class="new-chat" onClick={newChat} disabled={streaming}>+ New chat</button>
+                <button class="new-chat" onClick={newChat}>+ New chat</button>
                 <div class="chat-list">
                     {chats.map(c => (
                         <ChatListItem key={c.id} chat={c} active={c.id === chat?.id}
@@ -171,7 +253,7 @@ export function App() {
                 <header class="topbar">
                     <span class="chat-title">{chat?.title ?? "New chat"}</span>
                     <div class="topbar-actions">
-                        <select class="model-picker" disabled={streaming}
+                        <select class="model-picker" disabled={viewedBusy}
                             value={chat?.model ?? pendingModel ?? defaultModel}
                             onChange={e => setModel((e.target as HTMLSelectElement).value)}>
                             {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
@@ -198,7 +280,7 @@ export function App() {
                         onKeyDown={onInputKeyDown}
                         rows={Math.min(8, Math.max(2, input.split("\n").length))}
                     />
-                    {streaming
+                    {viewedBusy
                         ? <button class="stop" onClick={stop}>■ Stop</button>
                         : <button class="send" onClick={send} disabled={!input.trim()}>Send</button>}
                 </footer>
@@ -215,6 +297,7 @@ function ChatListItem({ chat, active, onOpen, onDelete }: {
 }) {
     return (
         <div class={`chat-item ${active ? "active" : ""}`} onClick={onOpen}>
+            {chat.generating && <span class="chat-item-dot" title="Generating…" />}
             <span class="chat-item-title">{chat.title}</span>
             <button class="chat-item-delete" title="Delete chat"
                 onClick={e => { e.stopPropagation(); onDelete(); }}>×</button>
