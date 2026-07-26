@@ -478,7 +478,12 @@ export function App() {
         <div class="layout">
             {sidebarOpen && <div class="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
             <aside class={`sidebar ${sidebarOpen ? "open" : ""}`}>
-                <button class="new-chat" onClick={() => { newChat(); setSidebarOpen(false); }}>+ New chat</button>
+                <div class="sidebar-header">
+                    <button class="new-chat" onClick={() => { newChat(); setSidebarOpen(false); }}>+ New chat</button>
+                    <button class="theme-toggle" title="Toggle theme" onClick={toggleTheme}>
+                        {theme === "light" ? "🌙" : "☀️"}
+                    </button>
+                </div>
                 <div class="chat-list">
                     {chats.map(c => (
                         <ChatListItem key={c.id} chat={c} active={c.id === chat?.id}
@@ -498,9 +503,6 @@ export function App() {
                             onClick={togglePanel}>
                             {devStatus?.configured && <span class={`dev-dot dev-dot-${devStatus.state}`} />}
                             <span aria-hidden="true">▤</span><span class="panel-toggle-label"> Panel</span>
-                        </button>
-                        <button class="theme-toggle" title="Toggle theme" onClick={toggleTheme}>
-                            {theme === "light" ? "🌙" : "☀️"}
                         </button>
                     </div>
                 </header>

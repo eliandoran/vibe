@@ -64,8 +64,14 @@ body {
     display: none;
 }
 
+.sidebar-header {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    padding: 12px;
+}
 .new-chat {
-    margin: 12px;
+    flex: 1;
     padding: 9px;
     border: 1px solid var(--border);
     border-radius: 8px;
