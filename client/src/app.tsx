@@ -76,6 +76,15 @@ export function App() {
         }
     });
 
+    // Jump to the bottom whenever we switch to viewing a different conversation —
+    // the leftover scrollTop from the previous chat is meaningless for this one.
+    useEffect(() => {
+        const el = scrollRef.current;
+        if (el) {
+            el.scrollTop = el.scrollHeight;
+        }
+    }, [chat?.id]);
+
     // Catch up on a chat that is generating in the background (we're viewing it,
     // but it isn't the one streaming live here): poll persisted state until done.
     useEffect(() => {
