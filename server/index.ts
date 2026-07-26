@@ -14,6 +14,7 @@ import crypto from "node:crypto";
 import type { StoredChat, StreamChunk, StreamRequest } from "../shared/protocol.ts";
 import { MODELS } from "./agent.ts";
 import { CLIENT_DIST_DIR, DATA_DIR, ensureDataDirs, PORT, WORKSPACE_DIR } from "./config.ts";
+import { autostartDevServer, getDevServerLogs, getDevServerStatus, restartDevServer, startDevServer, stopAllDevServers, stopDevServer } from "./devserver.ts";
 import { getWorkspaceDiff, readImageBlob } from "./git.ts";
 import { isGenerating, startTurn, stopTurn } from "./runner.ts";
 import { forgetSession } from "./sessions.ts";
@@ -61,6 +62,39 @@ app.get("/api/diff/blob", async (req, res) => {
         res.end(blob.data);
     } catch (e) {
         res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+});
+
+// ---- Managed dev server ----------------------------------------------------
+// All routes act on the server's single workspace today; the devserver module
+// itself is keyed by workspace path, ready for multiple workspaces.
+
+app.get("/api/devserver", (_req, res) => {
+    res.json(getDevServerStatus(WORKSPACE_DIR));
+});
+
+app.get("/api/devserver/logs", (req, res) => {
+    const lines = Number(req.query.lines);
+    res.json(getDevServerLogs(WORKSPACE_DIR, Number.isFinite(lines) ? lines : undefined));
+});
+
+app.post("/api/devserver/start", (_req, res) => {
+    try {
+        res.json(startDevServer(WORKSPACE_DIR));
+    } catch (e) {
+        res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+});
+
+app.post("/api/devserver/stop", async (_req, res) => {
+    res.json(await stopDevServer(WORKSPACE_DIR));
+});
+
+app.post("/api/devserver/restart", async (_req, res) => {
+    try {
+        res.json(await restartDevServer(WORKSPACE_DIR));
+    } catch (e) {
+        res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
     }
 });
 
@@ -193,4 +227,18 @@ app.listen(PORT, () => {
     console.log(`[vibe] server on http://localhost:${PORT}`);
     console.log(`[vibe] workspace: ${WORKSPACE_DIR}`);
     console.log(`[vibe] data dir:  ${DATA_DIR}`);
+    autostartDevServer(WORKSPACE_DIR);
 });
+
+// Dev-server children run detached (own process group) and would outlive us —
+// take them down on shutdown, then exit.
+let shuttingDown = false;
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, () => {
+        if (shuttingDown) {
+            process.exit(1); // second signal: force quit
+        }
+        shuttingDown = true;
+        void stopAllDevServers().finally(() => process.exit(0));
+    });
+}

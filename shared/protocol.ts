@@ -141,6 +141,39 @@ export interface DiffResponse {
     files: DiffFile[];
 }
 
+// ---- Managed dev server ---------------------------------------------------
+
+/** Lifecycle state of a workspace's managed dev-server process. */
+export type DevServerState = "stopped" | "starting" | "running" | "stopping" | "crashed";
+
+/** Response of `GET /api/devserver` — status of the workspace's managed dev server. */
+export interface DevServerStatus {
+    /** Absolute path of the workspace this dev server belongs to. */
+    workspace: string;
+    /** False when the workspace has no dev command configured. */
+    configured: boolean;
+    /** The configured dev command (e.g. `npm run dev`). */
+    command?: string;
+    state: DevServerState;
+    pid?: number;
+    /** Detected (parsed from output) or configured port, when known. */
+    port?: number;
+    /** `http://localhost:<port>` while the server is starting/running. */
+    url?: string;
+    /** File the process output is teed to — readable by the agent. */
+    logPath?: string;
+    startedAt?: string;
+    /** Details of the most recent process exit, if any. */
+    lastExit?: { code: number | null; signal: string | null; at: string };
+}
+
+/** Response of `GET /api/devserver/logs`. */
+export interface DevServerLogsResponse {
+    /** Tail of the captured output, one entry per line. */
+    lines: string[];
+    logPath?: string;
+}
+
 /** Extract the plain text of a stored message (for transcripts sent to the server). */
 export function messageText(content: string | ContentBlock[]): string {
     if (typeof content === "string") {

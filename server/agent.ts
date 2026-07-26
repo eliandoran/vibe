@@ -24,7 +24,8 @@ import { createHash } from "node:crypto";
 import type { ChatMessage, ModelOption, StreamChunk } from "../shared/protocol.ts";
 import { resolveClaudeBinaryPath } from "./claude_binary.ts";
 import { expandCommand } from "./commands.ts";
-import { WORKSPACE_DIR } from "./config.ts";
+import { PORT, WORKSPACE_DIR } from "./config.ts";
+import { getDevServerStatus } from "./devserver.ts";
 import { getSession, rememberSession } from "./sessions.ts";
 
 /**
@@ -256,7 +257,8 @@ async function buildBaseOptions(): Promise<AgentOptions> {
                 "/ `git push` on your own initiative. Edit and create files " +
                 "freely, but leave committing to the user so they can review the " +
                 "diff first. Only commit when the user's message explicitly asks " +
-                "you to."
+                "you to." +
+                buildDevServerNote()
         },
         // Load the workspace repo's CLAUDE.md, skills, and settings, plus the
         // machine user's own configuration.
@@ -280,6 +282,39 @@ async function buildBaseOptions(): Promise<AgentOptions> {
     }
 
     return options;
+}
+
+/**
+ * System-prompt addendum about the workspace's managed dev server (see
+ * devserver.ts). Two goals: stop the agent from spawning its own dev server
+ * (which would hang the turn or double-start on a bumped port), and hand it
+ * the captured output so it can read compile errors and stack traces from the
+ * running instance while debugging. The vibe API is unauthenticated on
+ * localhost, so restart/start are exposed to the agent as plain curl calls.
+ */
+function buildDevServerNote(): string {
+    const dev = getDevServerStatus(WORKSPACE_DIR);
+    if (!dev.configured) {
+        return "";
+    }
+    const api = `http://localhost:${PORT}/api/devserver`;
+    if (dev.state === "running" || dev.state === "starting") {
+        return (
+            `\n\nDev server: vibe manages this workspace's dev server (\`${dev.command}\`); ` +
+            `it is ${dev.state} now${dev.url ? ` at ${dev.url}` : ""}. Do NOT start your own ` +
+            "dev server — assume edits hot-reload against the running instance. Its " +
+            `stdout/stderr is captured to ${dev.logPath}; read that file to see compile ` +
+            "errors, stack traces, and hot-reload output when verifying your changes. " +
+            "If a change requires a full process restart (dev-server config, .env, " +
+            `dependency installs), run: curl -s -X POST ${api}/restart`
+        );
+    }
+    return (
+        `\n\nDev server: vibe manages this workspace's dev server (\`${dev.command}\`), ` +
+        `currently not running (state: ${dev.state}). Do NOT spawn a dev server with ` +
+        `your own Bash tool. To start the managed one, run: curl -s -X POST ${api}/start ` +
+        `— its output is then captured to ${dev.logPath} for you to read.`
+    );
 }
 
 /**

@@ -21,6 +21,17 @@ export const PORT = Number(process.env.VIBE_PORT ?? 3300);
 /** Directory the built client is served from. */
 export const CLIENT_DIST_DIR = path.join(projectRoot, "client", "dist");
 
+/**
+ * Fallback dev-server settings for workspaces without a `.vibe.json` — see
+ * `resolveDevServerConfig` in devserver.ts for the resolution order. These are
+ * env vars (server-global), so they only make sense for the single-workspace
+ * deployment; per-workspace config belongs in the workspace's `.vibe.json`.
+ */
+export const DEV_COMMAND = process.env.VIBE_DEV_COMMAND;
+export const DEV_PORT = process.env.VIBE_DEV_PORT ? Number(process.env.VIBE_DEV_PORT) : undefined;
+export const DEV_AUTOSTART = process.env.VIBE_DEV_AUTOSTART !== "0";
+
 export function ensureDataDirs(): void {
     fs.mkdirSync(path.join(DATA_DIR, "chats"), { recursive: true });
+    fs.mkdirSync(path.join(DATA_DIR, "devservers"), { recursive: true });
 }
