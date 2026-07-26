@@ -47,6 +47,14 @@ body {
 .layout {
     display: flex;
     height: 100%;
+    /* Height of the mobile bottom-nav; unused on desktop where it's hidden. */
+    --nav-h: 56px;
+}
+
+/* Mobile bottom navigation — hidden on desktop, where the sidebar + panel
+   columns provide navigation directly. Shown by the mobile media query. */
+.bottom-nav {
+    display: none;
 }
 
 /* ---- Sidebar ---- */
@@ -1095,16 +1103,16 @@ body {
 /* ---- Responsive (mobile) ---- */
 
 @media (max-width: 768px) {
-    .menu-toggle {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
+    /* The bottom-nav replaces the hamburger and the Panel toggle on mobile. */
+    .menu-toggle,
+    .panel-toggle {
+        display: none;
     }
 
     .sidebar {
         position: fixed;
         top: 0;
-        bottom: 0;
+        bottom: var(--nav-h);
         left: 0;
         z-index: 30;
         width: 82vw;
@@ -1130,10 +1138,78 @@ body {
     .side-panel,
     .side-panel.wide {
         position: fixed;
-        inset: 0;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: var(--nav-h);
         width: 100%;
         max-width: 100%;
         z-index: 20;
+    }
+
+    /* The bottom-nav switches dev/preview/diff and closes the panel (via Chat),
+       so the panel's own tab row is redundant on mobile. */
+    .panel-tabs {
+        display: none;
+    }
+
+    /* Reserve room for the fixed bottom-nav so the input bar and panel/drawer
+       content aren't hidden behind it. */
+    .main {
+        padding-bottom: var(--nav-h);
+    }
+
+    .bottom-nav {
+        display: flex;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: var(--nav-h);
+        z-index: 40;
+        background: var(--bg-panel);
+        border-top: 1px solid var(--border);
+    }
+
+    .bnav {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        min-width: 0;
+        padding: 6px 0;
+        background: none;
+        border: none;
+        color: var(--text-dim);
+        font-size: 0.62rem;
+        cursor: pointer;
+    }
+
+    .bnav.active {
+        color: var(--accent);
+    }
+
+    .bnav-icon {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 1.2rem;
+        font-size: 1.05rem;
+        line-height: 1;
+    }
+
+    /* Dev-server status dot as a badge on the Dev icon. */
+    .bnav-dot {
+        position: absolute;
+        top: -1px;
+        right: -4px;
+    }
+
+    .bnav-label {
+        line-height: 1;
     }
 
     .topbar {

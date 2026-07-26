@@ -179,6 +179,22 @@ export function App() {
         }
     }, [loadDiff]);
 
+    // Mobile bottom-nav: jump straight to a panel tab in one tap (no separate
+    // "open panel" step), closing the chat-list drawer on the way.
+    const showPanelTab = useCallback((tab: PanelTab) => {
+        setSidebarOpen(false);
+        setPanelOpen(true);
+        selectTab(tab);
+    }, [selectTab]);
+
+    // Which destination the mobile bottom-nav highlights, derived from the same
+    // sidebar/panel state the desktop layout uses — no extra source of truth.
+    const showChat = useCallback(() => {
+        setSidebarOpen(false);
+        setPanelOpen(false);
+    }, []);
+    const mobileView = sidebarOpen ? "chats" : panelOpen ? panelTab : "chat";
+
     const refreshDevStatus = useCallback(async () => {
         try {
             setDevStatus(await fetchDevServer());
@@ -564,6 +580,32 @@ export function App() {
                     )}
                 </aside>
             )}
+            <nav class="bottom-nav">
+                <button class={`bnav ${mobileView === "chats" ? "active" : ""}`}
+                    onClick={() => { setPanelOpen(false); setSidebarOpen(true); }}>
+                    <span class="bnav-icon" aria-hidden="true">🗂️</span>
+                    <span class="bnav-label">Chats</span>
+                </button>
+                <button class={`bnav ${mobileView === "chat" ? "active" : ""}`} onClick={showChat}>
+                    <span class="bnav-icon" aria-hidden="true">💬</span>
+                    <span class="bnav-label">Chat</span>
+                </button>
+                <button class={`bnav ${mobileView === "dev" ? "active" : ""}`} onClick={() => showPanelTab("dev")}>
+                    <span class="bnav-icon" aria-hidden="true">
+                        🖥️
+                        {devStatus?.configured && <span class={`dev-dot dev-dot-${devStatus.state} bnav-dot`} />}
+                    </span>
+                    <span class="bnav-label">Dev</span>
+                </button>
+                <button class={`bnav ${mobileView === "preview" ? "active" : ""}`} onClick={() => showPanelTab("preview")}>
+                    <span class="bnav-icon" aria-hidden="true">▶</span>
+                    <span class="bnav-label">Preview</span>
+                </button>
+                <button class={`bnav ${mobileView === "diff" ? "active" : ""}`} onClick={() => showPanelTab("diff")}>
+                    <span class="bnav-icon" aria-hidden="true">±</span>
+                    <span class="bnav-label">Diff</span>
+                </button>
+            </nav>
         </div>
     );
 }
