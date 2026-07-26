@@ -463,6 +463,42 @@ body {
     border-top: 1px solid var(--border);
 }
 
+.diff-image {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 10px;
+    border-top: 1px solid var(--border);
+}
+
+.diff-image-side {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.diff-image-side img {
+    max-width: 200px;
+    max-height: 200px;
+    object-fit: contain;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    /* Checkerboard so transparent images read clearly in both themes. */
+    background-color: #808080;
+    background-image:
+        linear-gradient(45deg, rgba(0, 0, 0, 0.15) 25%, transparent 25%, transparent 75%, rgba(0, 0, 0, 0.15) 75%),
+        linear-gradient(45deg, rgba(0, 0, 0, 0.15) 25%, transparent 25%, transparent 75%, rgba(0, 0, 0, 0.15) 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 8px 8px;
+}
+
+.diff-image-side figcaption {
+    font-size: 0.72rem;
+    font-weight: 600;
+}
+
 .timeline {
     flex: 1;
     overflow-y: auto;

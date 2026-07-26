@@ -17,6 +17,10 @@ export const fetchWorkspace = () => json<{ path: string }>("/api/workspace");
 export const fetchModels = () => json<{ models: ModelOption[] }>("/api/models");
 export const fetchChats = () => json<{ chats: ChatSummary[] }>("/api/chats");
 export const fetchDiff = () => json<DiffResponse>("/api/diff");
+
+/** URL for one side of an image file's preview in the diff panel. */
+export const diffBlobUrl = (path: string, side: "old" | "new") =>
+    `/api/diff/blob?path=${encodeURIComponent(path)}&side=${side}`;
 export const fetchChat = (id: string) => json<StoredChat>(`/api/chats/${id}`);
 export const createChat = (model?: string) =>
     json<StoredChat>("/api/chats", {

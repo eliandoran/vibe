@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { ChatSummary, ContentBlock, DiffFile, DiffResponse, ModelOption, StoredChat, StoredMessage, ToolCallBlock } from "../../shared/protocol.ts";
 import { messageText } from "../../shared/protocol.ts";
 import { applyChunk, newAssistantMessage } from "../../shared/assembly.ts";
-import { createChat, fetchChat, fetchChats, fetchDiff, fetchModels, fetchWorkspace, removeChat, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
+import { createChat, diffBlobUrl, fetchChat, fetchChats, fetchDiff, fetchModels, fetchWorkspace, removeChat, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
 import { renderMarkdown } from "./markdown.ts";
 
 function getInitialTheme(): "light" | "dark" {
@@ -424,7 +424,9 @@ function DiffFileView({ file }: { file: DiffFile }) {
                     {file.deletions > 0 && <span class="diff-del">−{file.deletions}</span>}
                 </span>
             </summary>
-            {file.binary
+            {file.image
+                ? <DiffImage file={file} />
+                : file.binary
                 ? <div class="diff-binary">Binary file not shown.</div>
                 : file.hunks.map((h, i) => (
                     <div class="diff-hunk" key={i}>
@@ -438,6 +440,29 @@ function DiffFileView({ file }: { file: DiffFile }) {
                     </div>
                 ))}
         </details>
+    );
+}
+
+/** Before/after image preview for an image file in the diff. */
+function DiffImage({ file }: { file: DiffFile }) {
+    const hasOld = file.status !== "added" && file.status !== "untracked";
+    const hasNew = file.status !== "deleted";
+    const oldPath = file.oldPath ?? file.path;
+    return (
+        <div class="diff-image">
+            {hasOld && (
+                <figure class="diff-image-side">
+                    <img src={diffBlobUrl(oldPath, "old")} alt={`${oldPath} (before)`} loading="lazy" />
+                    <figcaption class="diff-del">Before</figcaption>
+                </figure>
+            )}
+            {hasNew && (
+                <figure class="diff-image-side">
+                    <img src={diffBlobUrl(file.path, "new")} alt={`${file.path} (after)`} loading="lazy" />
+                    <figcaption class="diff-add">{hasOld ? "After" : "Added"}</figcaption>
+                </figure>
+            )}
+        </div>
     );
 }
 

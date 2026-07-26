@@ -20,6 +20,29 @@ const run = promisify(execFile);
 /** The well-known empty-tree object — used as the diff base before the first commit. */
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
+/** Previewable image extensions → MIME type. */
+const IMAGE_MIME: Record<string, string> = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".bmp": "image/bmp",
+    ".ico": "image/x-icon",
+    ".svg": "image/svg+xml"
+};
+
+/** MIME type for a path's extension, or undefined if it isn't a previewable image. */
+function imageMime(p: string): string | undefined {
+    return IMAGE_MIME[path.extname(p).toLowerCase()];
+}
+
+/** True when the path is a previewable image type. */
+export function isImagePath(p: string): boolean {
+    return imageMime(p) !== undefined;
+}
+
 /** Run a git command in the workspace, returning stdout (empty string on failure). */
 async function git(args: string[]): Promise<string> {
     try {
@@ -35,6 +58,59 @@ async function git(args: string[]): Promise<string> {
     }
 }
 
+/** Run a git command in the workspace, returning stdout as a Buffer (null on failure). */
+async function gitBuffer(args: string[]): Promise<Buffer | null> {
+    try {
+        const { stdout } = await run("git", args, {
+            cwd: WORKSPACE_DIR,
+            maxBuffer: 64 * 1024 * 1024,
+            encoding: "buffer"
+        });
+        return stdout as Buffer;
+    } catch {
+        return null;
+    }
+}
+
+/** The diff base: HEAD if a commit exists, else the empty tree (fresh repo). */
+async function diffBase(): Promise<string> {
+    const head = await git(["rev-parse", "--verify", "HEAD"]);
+    return head.trim() ? "HEAD" : EMPTY_TREE;
+}
+
+/**
+ * Read one side of an image file for preview. `new` is the working-tree file on
+ * disk; `old` is its content at the diff base (via `git show`). Returns null for
+ * non-image paths, paths escaping the workspace, or missing content — the caller
+ * turns that into a 404. Read-only.
+ */
+export async function readImageBlob(
+    rel: string,
+    side: "old" | "new"
+): Promise<{ data: Buffer; contentType: string } | null> {
+    const contentType = imageMime(rel);
+    if (!contentType) {
+        return null; // refuse anything that isn't a known image type
+    }
+    // Path-traversal guard: the resolved path must stay inside the workspace.
+    const root = path.resolve(WORKSPACE_DIR);
+    const abs = path.resolve(root, rel);
+    if (abs !== root && !abs.startsWith(root + path.sep)) {
+        return null;
+    }
+
+    if (side === "new") {
+        try {
+            return { data: fs.readFileSync(abs), contentType };
+        } catch {
+            return null; // deleted or unreadable
+        }
+    }
+
+    const data = await gitBuffer(["show", `${await diffBase()}:${rel}`]);
+    return data ? { data, contentType } : null;
+}
+
 /** Collect the workspace diff vs HEAD, including untracked files. */
 export async function getWorkspaceDiff(): Promise<DiffResponse> {
     const inside = await git(["rev-parse", "--is-inside-work-tree"]);
@@ -42,18 +118,18 @@ export async function getWorkspaceDiff(): Promise<DiffResponse> {
         return { isRepo: false, files: [] };
     }
 
-    // Diff base: HEAD if there is a commit, else the empty tree so a fresh repo
-    // still shows its staged/committed content as additions.
-    const head = await git(["rev-parse", "--verify", "HEAD"]);
-    const base = head.trim() ? "HEAD" : EMPTY_TREE;
-
-    const diffText = await git(["diff", "--no-color", base]);
+    const diffText = await git(["diff", "--no-color", await diffBase()]);
     const files = parseUnifiedDiff(diffText);
 
     // Untracked files aren't in `git diff`; read them from disk as pure additions.
     const untracked = await git(["ls-files", "--others", "--exclude-standard", "-z"]);
     for (const rel of untracked.split("\0").filter(Boolean)) {
         files.push(untrackedFile(rel));
+    }
+
+    // Flag image files so the client renders a preview instead of a text diff.
+    for (const f of files) {
+        f.image = isImagePath(f.path);
     }
 
     files.sort((a, b) => a.path.localeCompare(b.path));

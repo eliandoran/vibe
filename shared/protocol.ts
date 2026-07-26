@@ -129,6 +129,8 @@ export interface DiffFile {
     deletions: number;
     /** True when git reports a binary change; `hunks` is then empty. */
     binary: boolean;
+    /** True when the path is a recognized image type that can be previewed. */
+    image?: boolean;
     hunks: DiffHunk[];
 }
 

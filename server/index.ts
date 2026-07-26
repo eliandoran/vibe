@@ -14,7 +14,7 @@ import crypto from "node:crypto";
 import type { StoredChat, StreamChunk, StreamRequest } from "../shared/protocol.ts";
 import { MODELS } from "./agent.ts";
 import { CLIENT_DIST_DIR, DATA_DIR, ensureDataDirs, PORT, WORKSPACE_DIR } from "./config.ts";
-import { getWorkspaceDiff } from "./git.ts";
+import { getWorkspaceDiff, readImageBlob } from "./git.ts";
 import { isGenerating, startTurn, stopTurn } from "./runner.ts";
 import { forgetSession } from "./sessions.ts";
 import { deleteChat, getChat, listChats, saveChat } from "./store.ts";
@@ -38,6 +38,27 @@ app.get("/api/models", (_req, res) => {
 app.get("/api/diff", async (_req, res) => {
     try {
         res.json(await getWorkspaceDiff());
+    } catch (e) {
+        res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+});
+
+// One side of an image file, for the diff panel's before/after preview.
+// `side=new` is the working tree; `side=old` is the file at the diff base.
+app.get("/api/diff/blob", async (req, res) => {
+    const rel = typeof req.query.path === "string" ? req.query.path : "";
+    const side = req.query.side === "old" ? "old" : "new";
+    try {
+        const blob = await readImageBlob(rel, side);
+        if (!blob) {
+            res.status(404).end();
+            return;
+        }
+        res.setHeader("Content-Type", blob.contentType);
+        // The working tree changes between turns, so never cache — a refresh
+        // after a commit or edit must show the current bytes.
+        res.setHeader("Cache-Control", "no-store");
+        res.end(blob.data);
     } catch (e) {
         res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
     }
