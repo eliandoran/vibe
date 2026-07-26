@@ -101,6 +101,27 @@ export interface RepoInfo {
     missing?: boolean;
 }
 
+/** A subdirectory in a `GET /api/fs` listing (the repo-picker browser). */
+export interface FsEntry {
+    name: string;
+    /** Absolute path. */
+    path: string;
+    /** True when the directory looks like a git repository. */
+    isRepo: boolean;
+}
+
+/** Response of `GET /api/fs` — one directory level of the server's filesystem. */
+export interface FsListing {
+    /** Absolute path of the listed directory. */
+    path: string;
+    /** Parent directory; absent at the filesystem root. */
+    parent?: string;
+    /** True when the listed directory itself looks like a git repository. */
+    isRepo: boolean;
+    /** Subdirectories only (no files), hidden entries excluded. */
+    entries: FsEntry[];
+}
+
 /** Chat list entry, as returned by `GET /api/chats`. */
 export interface ChatSummary {
     id: string;

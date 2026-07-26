@@ -7,9 +7,10 @@
  */
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
-import type { RepoInfo } from "../shared/protocol.ts";
+import type { FsEntry, FsListing, RepoInfo } from "../shared/protocol.ts";
 import { DATA_DIR, WORKSPACE_DIR } from "./config.ts";
 import { assertGitRepo } from "./worktrees.ts";
 
@@ -82,4 +83,41 @@ export function removeRepo(repo: string): RepoInfo[] {
     }
     fs.writeFileSync(reposFile(), JSON.stringify(next, null, 2));
     return listRepos();
+}
+
+/**
+ * One directory level of the server's filesystem, for the repo-picker dialog:
+ * subdirectories only, hidden entries skipped, git repos flagged. Defaults to
+ * the machine user's home directory. Throws on unreadable paths (missing,
+ * permission denied) — the route maps that to a 400.
+ */
+export function browseDirectory(target?: string): FsListing {
+    const dir = path.resolve(target?.trim() || os.homedir());
+    const entries: FsEntry[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith(".")) {
+            continue;
+        }
+        let isDirectory = entry.isDirectory();
+        if (entry.isSymbolicLink()) {
+            try {
+                isDirectory = fs.statSync(path.join(dir, entry.name)).isDirectory();
+            } catch {
+                continue; // dangling symlink
+            }
+        }
+        if (!isDirectory) {
+            continue;
+        }
+        const full = path.join(dir, entry.name);
+        entries.push({ name: entry.name, path: full, isRepo: looksLikeRepo(full) });
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    const parent = path.dirname(dir);
+    return {
+        path: dir,
+        ...(parent !== dir ? { parent } : {}),
+        isRepo: looksLikeRepo(dir),
+        entries
+    };
 }

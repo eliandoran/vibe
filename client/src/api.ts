@@ -3,7 +3,7 @@
  * `apps/client/src/services/llm_chat.ts` (streamChatCompletion).
  */
 
-import type { ChatMessage, ChatSummary, DevServerLogsResponse, DevServerStatus, DiffResponse, EffortLevel, ModelOption, RepoInfo, StoredChat, StreamChunk, UsageResponse, WorkspaceRequest } from "../../shared/protocol.ts";
+import type { ChatMessage, ChatSummary, DevServerLogsResponse, DevServerStatus, DiffResponse, EffortLevel, FsListing, ModelOption, RepoInfo, StoredChat, StreamChunk, UsageResponse, WorkspaceRequest } from "../../shared/protocol.ts";
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, init);
@@ -27,6 +27,9 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 export const fetchWorkspace = () => json<{ path: string }>("/api/workspace");
 export const fetchModels = () => json<{ models: ModelOption[] }>("/api/models");
 export const fetchRepos = () => json<{ repos: RepoInfo[] }>("/api/repos");
+/** One directory level of the server's filesystem (repo-picker browser). */
+export const fetchFs = (path?: string) =>
+    json<FsListing>(`/api/fs${path ? `?path=${encodeURIComponent(path)}` : ""}`);
 export const addRepo = (path: string) =>
     json<{ repos: RepoInfo[] }>("/api/repos", {
         method: "POST",

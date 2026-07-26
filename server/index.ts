@@ -18,7 +18,7 @@ import { autostartDevServer, getDevServerLogs, getDevServerStatus, restartDevSer
 import { getWorkspaceDiff, readImageBlob } from "./git.ts";
 import { getModels } from "./models.ts";
 import { closePreviewProxy, ensurePreviewProxy, startPreviewProxy } from "./preview.ts";
-import { addRepo, isKnownRepo, listRepos, removeRepo } from "./repos.ts";
+import { addRepo, browseDirectory, isKnownRepo, listRepos, removeRepo } from "./repos.ts";
 import { isGenerating, startTurn, stopTurn } from "./runner.ts";
 import { forgetSession } from "./sessions.ts";
 import { deleteChat, getChat, listChats, saveChat } from "./store.ts";
@@ -55,6 +55,15 @@ app.post("/api/repos", async (req, res) => {
     }
     try {
         res.json({ repos: await addRepo(repoPath) });
+    } catch (e) {
+        res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+});
+
+// Directory browser for the repo-picker dialog. Defaults to the home dir.
+app.get("/api/fs", (req, res) => {
+    try {
+        res.json(browseDirectory(typeof req.query.path === "string" ? req.query.path : undefined));
     } catch (e) {
         res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
     }

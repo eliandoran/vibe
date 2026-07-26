@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
-import type { ChatSummary, ContentBlock, DevServerStatus, DiffFile, DiffResponse, EffortLevel, ModelOption, RepoInfo, StoredChat, StoredMessage, ToolCallBlock, UsageLimit, UsageResponse, WorkspaceRequest } from "../../shared/protocol.ts";
+import type { ChatSummary, ContentBlock, DevServerStatus, DiffFile, DiffResponse, EffortLevel, FsListing, ModelOption, RepoInfo, StoredChat, StoredMessage, ToolCallBlock, UsageLimit, UsageResponse, WorkspaceRequest } from "../../shared/protocol.ts";
 import { DEFAULT_EFFORT, EFFORT_LEVELS, messageText } from "../../shared/protocol.ts";
 import { applyChunk, newAssistantMessage } from "../../shared/assembly.ts";
-import { addRepo as apiAddRepo, createChat, diffBlobUrl, fetchChat, fetchChats, fetchDevServer, fetchDevServerLogs, fetchDiff, fetchModels, fetchRepos, fetchUsage, fetchWorkspace, removeChat, removeRepo as apiRemoveRepo, restartDevServer, startDevServer, stopDevServer, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
+import { addRepo as apiAddRepo, createChat, diffBlobUrl, fetchChat, fetchChats, fetchDevServer, fetchDevServerLogs, fetchDiff, fetchFs, fetchModels, fetchRepos, fetchUsage, fetchWorkspace, removeChat, removeRepo as apiRemoveRepo, restartDevServer, startDevServer, stopDevServer, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { highlightLine, languageForPath } from "./highlight.ts";
 
@@ -921,37 +921,18 @@ function DiffImage({ file, chatId }: { file: DiffFile; chatId?: string }) {
 }
 
 /**
- * Sidebar-footer registry of the repositories chats can work in. Adding
- * validates server-side (must be a git repo); removing only deregisters —
- * the repository and any chats already working in it are untouched.
+ * Sidebar-footer registry of the repositories chats can work in. Adding opens
+ * a directory-picker dialog browsing the *server's* filesystem (that's where
+ * the repos live — a native file input can only see the browser's machine).
+ * Removing only deregisters — the repository and any chats already working in
+ * it are untouched.
  */
 function RepoList({ repos, onChange }: {
     repos: RepoInfo[];
     onChange: (repos: RepoInfo[]) => void;
 }) {
-    const [adding, setAdding] = useState(false);
-    const [pathInput, setPathInput] = useState("");
-    const [busy, setBusy] = useState(false);
+    const [pickerOpen, setPickerOpen] = useState(false);
     const [error, setError] = useState<string | null>(null);
-
-    const submit = useCallback(async () => {
-        const value = pathInput.trim();
-        if (!value) {
-            setAdding(false);
-            return;
-        }
-        setBusy(true);
-        setError(null);
-        try {
-            onChange((await apiAddRepo(value)).repos);
-            setPathInput("");
-            setAdding(false);
-        } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
-        } finally {
-            setBusy(false);
-        }
-    }, [pathInput, onChange]);
 
     const remove = useCallback(async (repoPath: string) => {
         setError(null);
@@ -977,25 +958,114 @@ function RepoList({ repos, onChange }: {
                     )}
                 </div>
             ))}
-            {adding
-                ? (
-                    <div class="repo-add-form">
-                        <input value={pathInput} placeholder="/absolute/path/to/repo" disabled={busy} autoFocus
-                            onInput={e => setPathInput((e.target as HTMLInputElement).value)}
-                            onKeyDown={e => {
-                                if (e.key === "Enter") {
-                                    void submit();
-                                } else if (e.key === "Escape") {
-                                    setAdding(false);
-                                    setError(null);
-                                }
-                            }} />
-                        <button class="repo-add-btn" disabled={busy} onClick={() => void submit()}>Add</button>
-                    </div>
-                )
-                : <button class="repo-add-btn" onClick={() => setAdding(true)}>+ Add repository</button>}
+            <button class="repo-add-btn" onClick={() => { setError(null); setPickerOpen(true); }}>+ Add repository</button>
             {error && <div class="repo-error">⚠ {error}</div>}
+            <RepoPickerDialog open={pickerOpen} onClose={() => setPickerOpen(false)} onChange={onChange} />
         </div>
+    );
+}
+
+/**
+ * Native <dialog> directory browser for registering a repository. Navigates
+ * the server's filesystem one level at a time via /api/fs; directories that
+ * look like git repos get a quick-add button, and the footer adds the
+ * currently open directory when it is itself a repo.
+ */
+function RepoPickerDialog({ open, onClose, onChange }: {
+    open: boolean;
+    onClose: () => void;
+    onChange: (repos: RepoInfo[]) => void;
+}) {
+    const dialogRef = useRef<HTMLDialogElement>(null);
+    const [listing, setListing] = useState<FsListing | null>(null);
+    const [pathInput, setPathInput] = useState("");
+    const [error, setError] = useState<string | null>(null);
+    const [busy, setBusy] = useState(false);
+
+    const navigate = useCallback(async (target?: string) => {
+        setError(null);
+        try {
+            const next = await fetchFs(target);
+            setListing(next);
+            setPathInput(next.path);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+        }
+    }, []);
+
+    // Drive the native dialog from the `open` prop; Escape / form-close fires
+    // the dialog's close event, which flows back through onClose.
+    useEffect(() => {
+        const el = dialogRef.current;
+        if (!el) {
+            return;
+        }
+        if (open && !el.open) {
+            el.showModal();
+            // Resume where the last browse ended; first open starts at $HOME.
+            void navigate(listing?.path);
+        } else if (!open && el.open) {
+            el.close();
+        }
+    }, [open, navigate]);
+
+    const add = useCallback(async (repoPath: string) => {
+        setBusy(true);
+        setError(null);
+        try {
+            onChange((await apiAddRepo(repoPath)).repos);
+            onClose();
+        } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+        } finally {
+            setBusy(false);
+        }
+    }, [onChange, onClose]);
+
+    return (
+        <dialog ref={dialogRef} class="repo-picker" onClose={onClose}>
+            <header class="repo-picker-header">
+                <button class="dev-btn" title="Up one directory" disabled={!listing?.parent}
+                    onClick={() => void navigate(listing?.parent)}>↑</button>
+                <input class="repo-picker-path" value={pathInput} spellcheck={false}
+                    onInput={e => setPathInput((e.target as HTMLInputElement).value)}
+                    onKeyDown={e => {
+                        if (e.key === "Enter") {
+                            e.preventDefault(); // don't submit/close the dialog
+                            void navigate(pathInput);
+                        }
+                    }} />
+            </header>
+            <div class="repo-picker-list">
+                {listing?.entries.map(entry => (
+                    <div class="repo-picker-row" key={entry.path}
+                        onClick={() => void navigate(entry.path)}>
+                        <span aria-hidden="true">{entry.isRepo ? "📁" : "📂"}</span>
+                        <span class="repo-picker-name">{entry.name}</span>
+                        {entry.isRepo && (
+                            <>
+                                <span class="repo-picker-tag">git</span>
+                                <button class="dev-btn" disabled={busy} title={`Register ${entry.path}`}
+                                    onClick={e => { e.stopPropagation(); void add(entry.path); }}>Add</button>
+                            </>
+                        )}
+                    </div>
+                ))}
+                {listing === null && !error && <div class="repo-picker-empty">Loading…</div>}
+                {listing !== null && listing.entries.length === 0 && (
+                    <div class="repo-picker-empty">No subdirectories.</div>
+                )}
+            </div>
+            <footer class="repo-picker-footer">
+                {error && <span class="repo-error">⚠ {error}</span>}
+                <button class="dev-btn" onClick={onClose}>Cancel</button>
+                <button class="dev-btn dev-btn-primary" disabled={busy || !listing?.isRepo}
+                    title={listing?.isRepo ? `Register ${listing.path}` : "The open directory is not a git repository"}
+                    onClick={() => listing && void add(listing.path)}>
+                    Add this repository
+                </button>
+            </footer>
+        </dialog>
     );
 }
 
