@@ -17,7 +17,12 @@ export const fetchWorkspace = () => json<{ path: string }>("/api/workspace");
 export const fetchModels = () => json<{ models: ModelOption[] }>("/api/models");
 export const fetchChats = () => json<{ chats: ChatSummary[] }>("/api/chats");
 export const fetchChat = (id: string) => json<StoredChat>(`/api/chats/${id}`);
-export const createChat = () => json<StoredChat>("/api/chats", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+export const createChat = (model?: string) =>
+    json<StoredChat>("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(model ? { model } : {})
+    });
 
 export const updateChat = (id: string, patch: Partial<StoredChat>) =>
     json<StoredChat>(`/api/chats/${id}`, {

@@ -39,11 +39,13 @@ app.get("/api/chats", (_req, res) => {
 });
 
 app.post("/api/chats", (req, res) => {
+    const { title, model } = req.body ?? {};
     const chat: StoredChat = {
         id: crypto.randomBytes(8).toString("hex"),
-        title: typeof req.body?.title === "string" && req.body.title ? req.body.title : "New chat",
+        title: typeof title === "string" && title ? title : "New chat",
         updatedAt: new Date().toISOString(),
-        messages: []
+        messages: [],
+        ...(typeof model === "string" ? { model } : {})
     };
     saveChat(chat);
     res.json(chat);

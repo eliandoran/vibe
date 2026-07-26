@@ -35,6 +35,7 @@ export function App() {
     const [models, setModels] = useState<ModelOption[]>([]);
     const [chats, setChats] = useState<ChatSummary[]>([]);
     const [chat, setChat] = useState<StoredChat | null>(null);
+    const [pendingModel, setPendingModel] = useState<string | undefined>(undefined);
     const [input, setInput] = useState("");
     const [streaming, setStreaming] = useState(false);
     // The in-flight assistant message lives in a ref (mutated per chunk); the
@@ -95,7 +96,7 @@ export function App() {
         // Lazily create the chat on first send.
         let current = chat;
         if (!current) {
-            current = await createChat();
+            current = await createChat(pendingModel);
             setChat(current);
         }
 
@@ -181,7 +182,7 @@ export function App() {
                 await finalize(false);
             }
         }
-    }, [chat, input, streaming, refreshChats]);
+    }, [chat, input, streaming, refreshChats, pendingModel]);
 
     const onInputKeyDown = useCallback((e: KeyboardEvent) => {
         if (e.key === "Enter" && !e.shiftKey) {
@@ -199,6 +200,7 @@ export function App() {
 
     const setModel = useCallback((model: string) => {
         if (!chat) {
+            setPendingModel(model);
             return;
         }
         setChat({ ...chat, model });
@@ -226,8 +228,8 @@ export function App() {
                 <header class="topbar">
                     <span class="chat-title">{chat?.title ?? "New chat"}</span>
                     <div class="topbar-actions">
-                        <select class="model-picker" disabled={streaming || !chat}
-                            value={chat?.model ?? defaultModel}
+                        <select class="model-picker" disabled={streaming}
+                            value={chat?.model ?? pendingModel ?? defaultModel}
                             onChange={e => setModel((e.target as HTMLSelectElement).value)}>
                             {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
                         </select>
