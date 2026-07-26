@@ -165,7 +165,7 @@ function buildProxyServer(dir: string): http.Server {
             // `allowedHosts` defaults) accept the request.
             headers: { ...req.headers, host: `localhost:${port}` }
         }, upstreamRes => {
-            res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+            res.writeHead(upstreamRes.statusCode ?? 502, unframe(upstreamRes.headers));
             upstreamRes.pipe(res);
         });
         upstream.on("error", () => {
@@ -205,4 +205,29 @@ function buildProxyServer(dir: string): http.Server {
     });
 
     return server;
+}
+
+/**
+ * Upstream response headers with framing guards dropped. The preview iframe is
+ * always on a different origin than the proxy it embeds (its own port), so a
+ * dev server behind stock security headers — `X-Frame-Options: SAMEORIGIN` is
+ * helmet's default — makes the browser blank the frame, even though the same
+ * URL opens fine in a tab. A CSP `frame-ancestors` does the same and overrides
+ * X-Frame-Options where both are sent, so both have to go. Everything else is
+ * forwarded untouched.
+ */
+function unframe(headers: http.IncomingHttpHeaders): http.IncomingHttpHeaders {
+    const out = { ...headers };
+    delete out["x-frame-options"];
+    const csp = out["content-security-policy"];
+    if (typeof csp === "string") {
+        const kept = csp.split(";").filter(directive => !/^\s*frame-ancestors\b/i.test(directive));
+        // A policy that was *only* frame-ancestors must not become an empty header.
+        if (kept.some(directive => directive.trim())) {
+            out["content-security-policy"] = kept.join(";");
+        } else {
+            delete out["content-security-policy"];
+        }
+    }
+    return out;
 }
