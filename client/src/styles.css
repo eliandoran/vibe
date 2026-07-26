@@ -34,8 +34,20 @@
     --ok: #1f8f5f;
 }
 
+/* Pin the document to the viewport so it can never itself scroll/bounce —
+   iOS (especially in standalone PWA mode) otherwise rubber-bands the whole
+   page and reveals space beyond our full-height layout. Scrolling happens
+   only in the inner overflow-y:auto regions (.timeline, .chat-list, etc). */
 html, body, #app {
     height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+}
+
+html, body {
+    position: fixed;
+    inset: 0;
+    width: 100%;
 }
 
 body {
