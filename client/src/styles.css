@@ -870,10 +870,17 @@ body {
 
 .input-bar {
     display: flex;
+    flex-direction: column;
     gap: 10px;
     padding: 14px 20px;
     border-top: 1px solid var(--border);
-    align-items: flex-end;
+}
+
+.input-bar-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
 }
 
 .input-bar textarea {

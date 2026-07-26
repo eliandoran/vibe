@@ -337,11 +337,6 @@ export function App() {
                     <button class="menu-toggle" title="Toggle sidebar" onClick={() => setSidebarOpen(o => !o)}>☰</button>
                     <span class="chat-title">{chat?.title ?? "New chat"}</span>
                     <div class="topbar-actions">
-                        <select class="model-picker" disabled={viewedBusy}
-                            value={chat?.model ?? pendingModel ?? defaultModel}
-                            onChange={e => setModel((e.target as HTMLSelectElement).value)}>
-                            {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                        </select>
                         <button class={`panel-toggle ${panelOpen ? "active" : ""}`}
                             title={devStatus?.configured ? devStatusTitle(devStatus) : "Dev server & changes"}
                             onClick={togglePanel}>
@@ -370,9 +365,16 @@ export function App() {
                         onKeyDown={onInputKeyDown}
                         rows={Math.min(8, Math.max(2, input.split("\n").length))}
                     />
-                    {viewedBusy
-                        ? <button class="stop" onClick={stop}>■ Stop</button>
-                        : <button class="send" onClick={send} disabled={!input.trim()}>Send</button>}
+                    <div class="input-bar-controls">
+                        <select class="model-picker" disabled={viewedBusy}
+                            value={chat?.model ?? pendingModel ?? defaultModel}
+                            onChange={e => setModel((e.target as HTMLSelectElement).value)}>
+                            {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                        </select>
+                        {viewedBusy
+                            ? <button class="stop" onClick={stop}>■ Stop</button>
+                            : <button class="send" onClick={send} disabled={!input.trim()}>Send</button>}
+                    </div>
                 </footer>
             </main>
             {panelOpen && (
