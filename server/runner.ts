@@ -18,7 +18,7 @@
  * which it can't, so that is deliberately out of scope.
  */
 
-import type { ChatMessage, StoredChat, StoredMessage, StreamChunk } from "../shared/protocol.ts";
+import type { ChatMessage, EffortLevel, StoredChat, StoredMessage, StreamChunk } from "../shared/protocol.ts";
 import { applyChunk, newAssistantMessage } from "../shared/assembly.ts";
 import { runTurn } from "./agent.ts";
 import { saveChat } from "./store.ts";
@@ -73,7 +73,7 @@ export function stopTurn(chatId: string, discard = false): boolean {
  *
  * Caller must ensure no turn is already active for this chat (see `isGenerating`).
  */
-export function startTurn(chat: StoredChat, messages: ChatMessage[], model: string | undefined): ActiveTurn {
+export function startTurn(chat: StoredChat, messages: ChatMessage[], model: string | undefined, effort: EffortLevel | undefined): ActiveTurn {
     const lastMessage = messages[messages.length - 1];
 
     // Durable user message + title before the agent even starts.
@@ -122,7 +122,7 @@ export function startTurn(chat: StoredChat, messages: ChatMessage[], model: stri
     // Fire-and-forget: the loop owns the turn's lifetime, not the request.
     void (async () => {
         try {
-            for await (const chunk of runTurn(messages, { chatId: chat.id, model, signal: abort.signal })) {
+            for await (const chunk of runTurn(messages, { chatId: chat.id, model, effort, signal: abort.signal })) {
                 // A user-initiated stop surfaces as an abort error from the SDK;
                 // don't show it as a failure — the partial reply already stands.
                 if (chunk.type === "error" && abort.signal.aborted) {

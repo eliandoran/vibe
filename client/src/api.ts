@@ -3,7 +3,7 @@
  * `apps/client/src/services/llm_chat.ts` (streamChatCompletion).
  */
 
-import type { ChatMessage, ChatSummary, DevServerLogsResponse, DevServerStatus, DiffResponse, ModelOption, StoredChat, StreamChunk, UsageResponse } from "../../shared/protocol.ts";
+import type { ChatMessage, ChatSummary, DevServerLogsResponse, DevServerStatus, DiffResponse, EffortLevel, ModelOption, StoredChat, StreamChunk, UsageResponse } from "../../shared/protocol.ts";
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, init);
@@ -23,11 +23,11 @@ export const fetchDiff = () => json<DiffResponse>("/api/diff");
 export const diffBlobUrl = (path: string, side: "old" | "new") =>
     `/api/diff/blob?path=${encodeURIComponent(path)}&side=${side}`;
 export const fetchChat = (id: string) => json<StoredChat>(`/api/chats/${id}`);
-export const createChat = (model?: string) =>
+export const createChat = (model?: string, effort?: EffortLevel) =>
     json<StoredChat>("/api/chats", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(model ? { model } : {})
+        body: JSON.stringify({ ...(model ? { model } : {}), ...(effort ? { effort } : {}) })
     });
 
 export const updateChat = (id: string, patch: Partial<StoredChat>) =>
@@ -61,6 +61,7 @@ export async function streamTurn(
     messages: ChatMessage[],
     chatId: string,
     model: string | undefined,
+    effort: EffortLevel | undefined,
     onChunk: (chunk: StreamChunk) => void,
     abortSignal: AbortSignal
 ): Promise<void> {
@@ -69,7 +70,7 @@ export async function streamTurn(
         response = await fetch("/api/chat/stream", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ messages, chatId, model }),
+            body: JSON.stringify({ messages, chatId, model, effort }),
             signal: abortSignal
         });
     } catch (e) {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
-import type { ChatSummary, ContentBlock, DevServerStatus, DiffFile, DiffResponse, ModelOption, StoredChat, StoredMessage, ToolCallBlock, UsageLimit, UsageResponse } from "../../shared/protocol.ts";
-import { messageText } from "../../shared/protocol.ts";
+import type { ChatSummary, ContentBlock, DevServerStatus, DiffFile, DiffResponse, EffortLevel, ModelOption, StoredChat, StoredMessage, ToolCallBlock, UsageLimit, UsageResponse } from "../../shared/protocol.ts";
+import { DEFAULT_EFFORT, EFFORT_LEVELS, messageText } from "../../shared/protocol.ts";
 import { applyChunk, newAssistantMessage } from "../../shared/assembly.ts";
 import { createChat, diffBlobUrl, fetchChat, fetchChats, fetchDevServer, fetchDevServerLogs, fetchDiff, fetchModels, fetchUsage, fetchWorkspace, removeChat, restartDevServer, startDevServer, stopDevServer, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -13,6 +13,15 @@ function getInitialTheme(): "light" | "dark" {
 
 /** How often a reopened, still-generating chat re-fetches persisted state. */
 const POLL_INTERVAL_MS = 1000;
+
+/** Display labels for the reasoning-effort picker, same levels as Claude Code. */
+const EFFORT_LABELS: Record<EffortLevel, string> = {
+    low: "Low",
+    medium: "Medium",
+    high: "High",
+    xhigh: "Extra high",
+    max: "Max"
+};
 
 type PanelTab = "dev" | "preview" | "diff";
 
@@ -116,6 +125,7 @@ export function App() {
     const [chats, setChats] = useState<ChatSummary[]>([]);
     const [chat, setChat] = useState<StoredChat | null>(null);
     const [pendingModel, setPendingModel] = useState<string | undefined>(undefined);
+    const [pendingEffort, setPendingEffort] = useState<EffortLevel | undefined>(undefined);
     const [input, setInput] = useState("");
     // chatId whose turn this client is live-streaming over SSE, or null. Only
     // the viewed chat is ever streamed live; navigating away detaches (below).
@@ -352,7 +362,7 @@ export function App() {
         // Lazily create the chat on first send.
         let current = chat;
         if (!current) {
-            current = await createChat(pendingModel);
+            current = await createChat(pendingModel, pendingEffort);
             setChat(current);
             chatIdRef.current = current.id;
             replaceChatHash(current.id);
@@ -397,7 +407,7 @@ export function App() {
         };
 
         try {
-            await streamTurn(wireMessages, current.id, current.model, chunk => {
+            await streamTurn(wireMessages, current.id, current.model, current.effort, chunk => {
                 applyChunk(assistant, chunk);
                 bump();
             }, abort.signal);
@@ -408,7 +418,7 @@ export function App() {
             }
             await finalize();
         }
-    }, [chat, streamingChatId, refreshChats, pendingModel]);
+    }, [chat, streamingChatId, refreshChats, pendingModel, pendingEffort]);
 
     // Typed send: pull from the input box and clear it. `sendText` owns the
     // actual turn so buttons (e.g. Commit) can drive it without the textarea.
@@ -444,6 +454,15 @@ export function App() {
         }
         setChat({ ...chat, model });
         updateChat(chat.id, { model }).catch(() => {});
+    }, [chat]);
+
+    const setEffort = useCallback((effort: EffortLevel) => {
+        if (!chat) {
+            setPendingEffort(effort);
+            return;
+        }
+        setChat({ ...chat, effort });
+        updateChat(chat.id, { effort }).catch(() => {});
     }, [chat]);
 
     const liveHere = !!chat && streamingChatId === chat.id && liveMessage.current;
@@ -507,6 +526,11 @@ export function App() {
                             value={chat?.model ?? pendingModel ?? defaultModel}
                             onChange={e => setModel((e.target as HTMLSelectElement).value)}>
                             {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                        </select>
+                        <select class="model-picker effort-picker" disabled={viewedBusy} title="Thinking effort"
+                            value={chat?.effort ?? pendingEffort ?? DEFAULT_EFFORT}
+                            onChange={e => setEffort((e.target as HTMLSelectElement).value as EffortLevel)}>
+                            {EFFORT_LEVELS.map(level => <option key={level} value={level}>{EFFORT_LABELS[level]}</option>)}
                         </select>
                         {viewedBusy
                             ? <button class="stop" onClick={stop}>■ Stop</button>

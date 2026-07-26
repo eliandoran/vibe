@@ -11,7 +11,7 @@ import express from "express";
 import fs from "node:fs";
 import crypto from "node:crypto";
 
-import type { StoredChat, StreamChunk, StreamRequest } from "../shared/protocol.ts";
+import { EFFORT_LEVELS, type EffortLevel, type StoredChat, type StreamChunk, type StreamRequest } from "../shared/protocol.ts";
 import { CLIENT_DIST_DIR, DATA_DIR, ensureDataDirs, PORT, WORKSPACE_DIR } from "./config.ts";
 import { autostartDevServer, getDevServerLogs, getDevServerStatus, restartDevServer, startDevServer, stopAllDevServers, stopDevServer } from "./devserver.ts";
 import { getWorkspaceDiff, readImageBlob } from "./git.ts";
@@ -26,6 +26,11 @@ ensureDataDirs();
 
 const app = express();
 app.use(express.json({ limit: "10mb" }));
+
+/** Validate an untrusted request value as a reasoning-effort level. */
+function isEffortLevel(value: unknown): value is EffortLevel {
+    return typeof value === "string" && (EFFORT_LEVELS as readonly string[]).includes(value);
+}
 
 // ---- Workspace / models --------------------------------------------------
 
@@ -115,13 +120,14 @@ app.get("/api/chats", (_req, res) => {
 });
 
 app.post("/api/chats", (req, res) => {
-    const { title, model } = req.body ?? {};
+    const { title, model, effort } = req.body ?? {};
     const chat: StoredChat = {
         id: crypto.randomBytes(8).toString("hex"),
         title: typeof title === "string" && title ? title : "New chat",
         updatedAt: new Date().toISOString(),
         messages: [],
-        ...(typeof model === "string" ? { model } : {})
+        ...(typeof model === "string" ? { model } : {}),
+        ...(isEffortLevel(effort) ? { effort } : {})
     };
     saveChat(chat);
     res.json(chat);
@@ -142,12 +148,13 @@ app.put("/api/chats/:id", (req, res) => {
         res.status(404).json({ error: "Chat not found" });
         return;
     }
-    const { title, messages, model } = req.body ?? {};
+    const { title, messages, model, effort } = req.body ?? {};
     const chat: StoredChat = {
         ...existing,
         ...(typeof title === "string" && title ? { title } : {}),
         ...(Array.isArray(messages) ? { messages } : {}),
         ...(typeof model === "string" ? { model } : {}),
+        ...(isEffortLevel(effort) ? { effort } : {}),
         updatedAt: new Date().toISOString()
     };
     saveChat(chat);
@@ -173,7 +180,7 @@ app.delete("/api/chats/:id", (req, res) => {
  * data: {"type":"done"}
  */
 app.post("/api/chat/stream", (req, res) => {
-    const { messages, chatId, model } = req.body as StreamRequest;
+    const { messages, chatId, model, effort } = req.body as StreamRequest;
 
     if (!Array.isArray(messages) || messages.length === 0 || typeof chatId !== "string" || !chatId) {
         res.status(400).json({ error: "messages array and chatId are required" });
@@ -204,7 +211,7 @@ app.post("/api/chat/stream", (req, res) => {
     // a live viewer of it. Closing the socket (refresh, or switching to another
     // chat) detaches the viewer but does NOT stop generation — that requires an
     // explicit POST /api/chats/:id/stop. A reopened page catches up by polling.
-    const turn = startTurn(chat, messages, model);
+    const turn = startTurn(chat, messages, model, isEffortLevel(effort) ? effort : undefined);
     const unsubscribe = turn.subscribe({
         write: (chunk: StreamChunk) => res.write(`data: ${JSON.stringify(chunk)}\n\n`),
         end: () => res.end()

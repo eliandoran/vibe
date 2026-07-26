@@ -1039,8 +1039,12 @@ body {
 .input-bar-controls {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
+}
+
+/* Push the send/stop button to the far right, keeping the pickers grouped. */
+.input-bar-controls button {
+    margin-left: auto;
 }
 
 .input-bar textarea {

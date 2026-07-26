@@ -4,6 +4,14 @@
  * Trilium-specific attachment parts removed: messages here are plain text.
  */
 
+/**
+ * Reasoning-effort levels, mirroring Claude Code's own effort setting. The CLI
+ * silently downgrades a level the selected model doesn't support.
+ */
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type EffortLevel = (typeof EFFORT_LEVELS)[number];
+export const DEFAULT_EFFORT: EffortLevel = "high";
+
 /** A chat message in the conversation transcript. */
 export interface ChatMessage {
     role: "user" | "assistant";
@@ -42,6 +50,8 @@ export interface StreamRequest {
     chatId: string;
     /** Model id override; the server default applies when absent. */
     model?: string;
+    /** Reasoning effort for this turn; the server default applies when absent. */
+    effort?: EffortLevel;
 }
 
 /** A selectable model, as returned by `GET /api/models`. */
@@ -68,6 +78,7 @@ export interface ChatSummary {
 export interface StoredChat extends ChatSummary {
     messages: StoredMessage[];
     model?: string;
+    effort?: EffortLevel;
 }
 
 /**

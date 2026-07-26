@@ -21,7 +21,7 @@ import { type Options as AgentOptions, query, type SDKAssistantMessage, type SDK
 import { spawn as nodeSpawn } from "node:child_process";
 import { createHash } from "node:crypto";
 
-import type { ChatMessage, StreamChunk } from "../shared/protocol.ts";
+import { DEFAULT_EFFORT, type ChatMessage, type EffortLevel, type StreamChunk } from "../shared/protocol.ts";
 import { resolveClaudeBinaryPath } from "./claude_binary.ts";
 import { expandCommand } from "./commands.ts";
 import { PORT, WORKSPACE_DIR } from "./config.ts";
@@ -35,6 +35,7 @@ const MAX_TURNS = 250;
 export interface TurnConfig {
     chatId: string;
     model?: string;
+    effort?: EffortLevel;
     signal?: AbortSignal;
 }
 
@@ -89,6 +90,7 @@ export async function* runTurn(messages: ChatMessage[], config: TurnConfig): Asy
             options: {
                 ...await buildBaseOptions(),
                 model,
+                effort: config.effort ?? DEFAULT_EFFORT,
                 resume,
                 includePartialMessages: true,
                 maxTurns: MAX_TURNS,
@@ -256,7 +258,11 @@ async function buildBaseOptions(): Promise<AgentOptions> {
         // Full autonomy: every built-in tool, no permission prompts. The
         // deployment is expected to be sandboxed (VM/container) — see README.
         permissionMode: "bypassPermissions",
-        allowDangerouslySkipPermissions: true
+        allowDangerouslySkipPermissions: true,
+        // Stream readable (summarized) thinking — without an explicit display
+        // mode the thought text never reaches the stream, only token counts.
+        // The CLI downgrades gracefully for models without adaptive thinking.
+        thinking: { type: "adaptive", display: "summarized" }
     };
 
     // On Windows the resolved binary is typically a .cmd batch file (npm
