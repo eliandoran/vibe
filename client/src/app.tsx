@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
-import type { ChatSummary, ContentBlock, DevServerStatus, DiffFile, DiffResponse, EffortLevel, FsListing, ModelOption, RepoInfo, StoredChat, StoredMessage, ToolCallBlock, UsageLimit, UsageResponse, WorkspaceRequest } from "../../shared/protocol.ts";
+import type { ChatSummary, CommitInfo, CommitLogResponse, ContentBlock, DevServerStatus, DiffFile, DiffResponse, EffortLevel, FsListing, ModelOption, RepoInfo, StoredChat, StoredMessage, ToolCallBlock, UsageLimit, UsageResponse, WorkspaceRequest } from "../../shared/protocol.ts";
 import { DEFAULT_EFFORT, EFFORT_LEVELS, messageText } from "../../shared/protocol.ts";
 import { applyChunk, newAssistantMessage } from "../../shared/assembly.ts";
-import { addRepo as apiAddRepo, createChat, diffBlobUrl, fetchChat, fetchChats, fetchDevServer, fetchDevServerLogs, fetchDiff, fetchFs, fetchModels, fetchRepos, fetchUsage, fetchWorkspace, removeChat, removeRepo as apiRemoveRepo, restartDevServer, startDevServer, stopDevServer, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
+import { addRepo as apiAddRepo, createChat, diffBlobUrl, fetchChat, fetchChats, fetchCommitDiff, fetchCommits, fetchDevServer, fetchDevServerLogs, fetchDiff, fetchFs, fetchModels, fetchRepos, fetchUsage, fetchWorkspace, removeChat, removeRepo as apiRemoveRepo, restartDevServer, startDevServer, stopDevServer, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { highlightLine, languageForPath } from "./highlight.ts";
 
@@ -219,6 +219,7 @@ export function App() {
     const [panelOpen, setPanelOpen] = useState(false);
     const [panelTab, setPanelTab] = useState<PanelTab>("diff");
     const [diff, setDiff] = useState<DiffResponse | null>(null);
+    const [commits, setCommits] = useState<CommitLogResponse | null>(null);
     const [diffLoading, setDiffLoading] = useState(false);
     const [devStatus, setDevStatus] = useState<DevServerStatus | null>(null);
     const abortRef = useRef<AbortController | null>(null);
@@ -247,11 +248,17 @@ export function App() {
     }, []);
 
     // Scoped to the viewed chat: uncommitted changes in its own workspace
-    // (worktree or other repo), falling back to the shared workspace.
+    // (worktree or other repo), falling back to the shared workspace. The
+    // branch's commit history loads alongside them so one refresh covers both.
     const loadDiff = useCallback(async () => {
         setDiffLoading(true);
         try {
-            setDiff(await fetchDiff(chat?.id));
+            const [files, log] = await Promise.all([
+                fetchDiff(chat?.id),
+                fetchCommits(chat?.id).catch(() => null)
+            ]);
+            setDiff(files);
+            setCommits(log);
         } catch {
             setDiff({ isRepo: true, files: [] });
         } finally {
@@ -721,7 +728,8 @@ export function App() {
                     {panelTab === "dev" && <DevServerView status={devStatus} chatId={chat?.id} onStatus={setDevStatus} />}
                     {panelTab === "preview" && <PreviewView status={devStatus} />}
                     {panelTab === "diff" && (
-                        <DiffView diff={diff} loading={diffLoading} busy={viewedBusy} chatId={chat?.id}
+                        <DiffView diff={diff} commits={commits} loading={diffLoading} busy={viewedBusy}
+                            chatId={chat?.id}
                             onCommit={() => void sendText("/commit")}
                             onRefresh={() => loadDiff().catch(() => {})} />
                     )}
@@ -903,8 +911,9 @@ function DevServerView({ status, chatId, onStatus }: {
     );
 }
 
-function DiffView({ diff, loading, busy, chatId, onCommit, onRefresh }: {
+function DiffView({ diff, commits, loading, busy, chatId, onCommit, onRefresh }: {
     diff: DiffResponse | null;
+    commits: CommitLogResponse | null;
     loading: boolean;
     busy: boolean;
     chatId?: string;
@@ -939,12 +948,13 @@ function DiffView({ diff, loading, busy, chatId, onCommit, onRefresh }: {
                 </div>
             </header>
             <div class="diff-body">
-                {loading && files.length === 0 && <div class="diff-empty">Loading…</div>}
+                <CommitLog log={commits} chatId={chatId} />
+                {loading && files.length === 0 && <div class="diff-note">Loading…</div>}
                 {!loading && diff && !diff.isRepo && (
                     <div class="diff-empty">The workspace is not a git repository.</div>
                 )}
                 {!loading && diff?.isRepo && files.length === 0 && (
-                    <div class="diff-empty">No changes in the working tree.</div>
+                    <div class="diff-note">No changes in the working tree.</div>
                 )}
                 {files.map(f => <DiffFileView key={(f.oldPath ?? "") + f.path} file={f} chatId={chatId} />)}
             </div>
@@ -1017,6 +1027,98 @@ function DiffImage({ file, chatId }: { file: DiffFile; chatId?: string }) {
             )}
         </div>
     );
+}
+
+/**
+ * History section above the working-tree changes: which branch the workspace is
+ * on and the commits at its tip. Collapsed by default — the uncommitted diff is
+ * what the panel is primarily for, and it can run to thousands of lines, so the
+ * history has to sit above it to stay reachable without pushing it down.
+ */
+function CommitLog({ log, chatId }: { log: CommitLogResponse | null; chatId?: string }) {
+    if (!log?.isRepo || log.commits.length === 0) {
+        return null;
+    }
+    return (
+        <details class="commit-log">
+            <summary class="commit-log-title">
+                <span class="commit-caret" aria-hidden="true">▸</span>
+                Recent commits
+                <span class="commit-branch" title={log.detached ? "Detached HEAD" : "Current branch"}>
+                    <span aria-hidden="true">⎇</span> {log.branch ?? "detached"}
+                </span>
+            </summary>
+            <div class="commit-log-list">
+                {log.commits.map(c => <CommitEntry key={c.hash} commit={c} chatId={chatId} />)}
+            </div>
+        </details>
+    );
+}
+
+/**
+ * One commit row, expanding to the diff it introduced. History is immutable, so
+ * the diff is fetched on the first expand and then kept for as long as the row
+ * stays mounted — collapsing and reopening doesn't refetch.
+ */
+function CommitEntry({ commit, chatId }: { commit: CommitInfo; chatId?: string }) {
+    const [diff, setDiff] = useState<DiffResponse | null>(null);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    const onToggle = useCallback((e: Event) => {
+        const open = (e.currentTarget as HTMLDetailsElement).open;
+        if (!open || diff || loading) {
+            return;
+        }
+        setLoading(true);
+        setError(null);
+        fetchCommitDiff(commit.hash, chatId)
+            .then(setDiff)
+            .catch(err => setError(err instanceof Error ? err.message : String(err)))
+            .finally(() => setLoading(false));
+    }, [commit.hash, chatId, diff, loading]);
+
+    return (
+        <details class="commit" onToggle={onToggle}>
+            {/* The author goes in the tooltip rather than the row: the panel is
+                narrow and the subject is what you scan for. */}
+            <summary title={`${commit.subject}\n${commit.author} · ${new Date(commit.date).toLocaleString()}`}>
+                <span class="commit-hash">{commit.shortHash}</span>
+                <span class="commit-subject">{commit.subject}</span>
+                <span class="commit-meta">{relativeTime(commit.date)}</span>
+            </summary>
+            <div class="commit-diff">
+                {loading && <div class="diff-note">Loading…</div>}
+                {error && <div class="diff-note">{error}</div>}
+                {diff && !loading && diff.files.length === 0 && (
+                    <div class="diff-note">This commit changed no files.</div>
+                )}
+                {diff?.files.map(f => (
+                    <DiffFileView key={(f.oldPath ?? "") + f.path} file={f} chatId={chatId} />
+                ))}
+            </div>
+        </details>
+    );
+}
+
+/** Coarse "2 hours ago" for a commit date; falls back to the date itself. */
+function relativeTime(iso: string): string {
+    const then = Date.parse(iso);
+    if (Number.isNaN(then)) {
+        return iso;
+    }
+    const seconds = Math.round((then - Date.now()) / 1000);
+    const units: [Intl.RelativeTimeFormatUnit, number][] = [
+        ["second", 60], ["minute", 60], ["hour", 24], ["day", 7], ["week", 4.35], ["month", 12], ["year", Infinity]
+    ];
+    let value = seconds;
+    for (const [unit, size] of units) {
+        if (Math.abs(value) < size) {
+            return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(Math.round(value), unit);
+        }
+        value /= size;
+    }
+    return iso;
 }
 
 /**

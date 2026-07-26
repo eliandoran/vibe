@@ -2,7 +2,9 @@
  * Read-only git inspection for the diff-review panel. Runs `git` in a chat's
  * workspace directory to collect the uncommitted working-tree diff vs HEAD,
  * plus untracked files, and parses the unified-diff output into a structured
- * shape the client can render as an expandable, color-coded review.
+ * shape the client can render as an expandable, color-coded review. The same
+ * parser serves the history section, which lists the branch's recent commits
+ * and the diff each one introduced.
  *
  * All operations are read-only: no index or working-tree state is mutated.
  */
@@ -12,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import type { DiffFile, DiffHunk, DiffLine, DiffResponse } from "../shared/protocol.ts";
+import type { CommitInfo, CommitLogResponse, DiffFile, DiffHunk, DiffLine, DiffResponse } from "../shared/protocol.ts";
 
 const run = promisify(execFile);
 
@@ -77,6 +79,11 @@ async function diffBase(dir: string): Promise<string> {
     return head.trim() ? "HEAD" : EMPTY_TREE;
 }
 
+/** True when `dir` sits inside a git working tree. */
+async function isWorkTree(dir: string): Promise<boolean> {
+    return (await git(dir, ["rev-parse", "--is-inside-work-tree"])).trim() === "true";
+}
+
 /**
  * Read one side of an image file for preview. `new` is the working-tree file on
  * disk; `old` is its content at the diff base (via `git show`). Returns null for
@@ -113,8 +120,7 @@ export async function readImageBlob(
 
 /** Collect the uncommitted diff of `dir` vs HEAD, including untracked files. */
 export async function getWorkspaceDiff(dir: string): Promise<DiffResponse> {
-    const inside = await git(dir, ["rev-parse", "--is-inside-work-tree"]);
-    if (inside.trim() !== "true") {
+    if (!await isWorkTree(dir)) {
         return { isRepo: false, files: [] };
     }
 
@@ -163,6 +169,76 @@ function untrackedFile(dir: string, rel: string): DiffFile {
         // File vanished between listing and reading — show it empty.
     }
     return { path: rel, status: "untracked", additions, deletions: 0, binary, hunks };
+}
+
+// ---- Commit history --------------------------------------------------------
+
+/** How many commits the history section lists by default. */
+const COMMIT_LOG_LIMIT = 25;
+
+/**
+ * Separators for `git log --format`. Commit messages are arbitrary text, so the
+ * fields are delimited by control characters that cannot occur in one rather
+ * than by newlines or a printable string.
+ */
+const FIELD_SEP = "\x1f";
+const RECORD_SEP = "\x1e";
+
+/** Recent commits reachable from HEAD, newest first, plus the branch HEAD is on. */
+export async function getCommitLog(dir: string, limit = COMMIT_LOG_LIMIT): Promise<CommitLogResponse> {
+    if (!await isWorkTree(dir)) {
+        return { isRepo: false, commits: [] };
+    }
+
+    // Empty on a detached HEAD — that's how we tell the two apart. It also
+    // succeeds on a fresh repo with no commits, where `git log` returns nothing.
+    const branch = (await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"])).trim();
+
+    const format = ["%H", "%h", "%an", "%aI", "%s"].join(FIELD_SEP) + RECORD_SEP;
+    const out = await git(dir, ["log", `--max-count=${limit}`, `--format=${format}`]);
+
+    const commits: CommitInfo[] = [];
+    for (const record of out.split(RECORD_SEP)) {
+        // Each record but the first is preceded by the newline `git log` adds.
+        const fields = record.replace(/^\r?\n/, "").split(FIELD_SEP);
+        if (fields.length < 5) {
+            continue; // trailing empty chunk after the last separator
+        }
+        const [hash, shortHash, author, date, ...subject] = fields;
+        // The subject is last, so re-join in the (impossible in practice) case
+        // that it contained the field separator itself.
+        commits.push({ hash, shortHash, author, date, subject: subject.join(FIELD_SEP) });
+    }
+
+    return branch ? { isRepo: true, branch, commits } : { isRepo: true, detached: true, commits };
+}
+
+/**
+ * The diff a single commit introduced, against its first parent (or the empty
+ * tree for a root commit). Returns no files for an unknown revision.
+ */
+export async function getCommitDiff(dir: string, rev: string): Promise<DiffResponse> {
+    if (!await isWorkTree(dir)) {
+        return { isRepo: false, files: [] };
+    }
+    // Only accept a plain object id. The value reaches `git` as an argument, so
+    // this keeps ref syntax (`HEAD@{…}`) and option-looking values (`--x`) out.
+    if (!/^[0-9a-f]{4,40}$/.test(rev)) {
+        return { isRepo: true, files: [] };
+    }
+
+    const commit = (await git(dir, ["rev-parse", "--verify", `${rev}^{commit}`])).trim();
+    if (!commit) {
+        return { isRepo: true, files: [] };
+    }
+    const parent = (await git(dir, ["rev-parse", "--verify", `${commit}^`])).trim() || EMPTY_TREE;
+
+    const files = parseUnifiedDiff(await git(dir, ["diff", "--no-color", parent, commit]));
+    // Deliberately no `image` flag: the blob route serves the working tree and
+    // the diff base, neither of which is this commit, so an image change here
+    // falls back to the plain "binary file" row rather than a wrong preview.
+    files.sort((a, b) => a.path.localeCompare(b.path));
+    return { isRepo: true, files };
 }
 
 /** Parse `git diff` unified output into per-file structured diffs. */

@@ -215,6 +215,33 @@ export interface DiffResponse {
     files: DiffFile[];
 }
 
+// ---- Commit history --------------------------------------------------------
+
+/** One commit in the recent history of the workspace's current branch. */
+export interface CommitInfo {
+    /** Full commit hash — the id used to request the commit's diff. */
+    hash: string;
+    /** Abbreviated hash, as git formats it. */
+    shortHash: string;
+    /** First line of the commit message. */
+    subject: string;
+    author: string;
+    /** Author date, ISO 8601. */
+    date: string;
+}
+
+/** Response of `GET /api/commits` — the tip of the workspace's current branch. */
+export interface CommitLogResponse {
+    /** False when the workspace is not a git repository; `commits` is then empty. */
+    isRepo: boolean;
+    /** Current branch; absent when HEAD is detached. */
+    branch?: string;
+    /** True when HEAD points straight at a commit rather than a branch. */
+    detached?: boolean;
+    /** Newest first, capped by the server. */
+    commits: CommitInfo[];
+}
+
 // ---- Managed dev server ---------------------------------------------------
 
 /** Lifecycle state of a workspace's managed dev-server process. */

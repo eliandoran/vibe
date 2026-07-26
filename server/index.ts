@@ -15,7 +15,7 @@ import path from "node:path";
 import { EFFORT_LEVELS, type ChatWorkspace, type DevServerStatus, type EffortLevel, type StoredChat, type StreamChunk, type StreamRequest, type WorkspaceRequest } from "../shared/protocol.ts";
 import { CLIENT_DIST_DIR, DATA_DIR, ensureDataDirs, PORT, WORKSPACE_DIR } from "./config.ts";
 import { autostartDevServer, getDevServerLogs, getDevServerStatus, restartDevServer, startDevServer, stopAllDevServers, stopDevServer } from "./devserver.ts";
-import { getWorkspaceDiff, readImageBlob } from "./git.ts";
+import { getCommitDiff, getCommitLog, getWorkspaceDiff, readImageBlob } from "./git.ts";
 import { getModels } from "./models.ts";
 import { closePreviewProxy, ensurePreviewProxy, startPreviewProxy } from "./preview.ts";
 import { addRepo, browseDirectory, isKnownRepo, listRepos, removeRepo } from "./repos.ts";
@@ -130,6 +130,24 @@ app.get("/api/diff/blob", async (req, res) => {
         // after a commit or edit must show the current bytes.
         res.setHeader("Cache-Control", "no-store");
         res.end(blob.data);
+    } catch (e) {
+        res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+});
+
+// The history section of the review panel: the branch HEAD is on and the
+// commits at its tip, then the diff of one of those commits on demand.
+app.get("/api/commits", async (req, res) => {
+    try {
+        res.json(await getCommitLog(workspaceDirFor(req.query.chatId)));
+    } catch (e) {
+        res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+});
+
+app.get("/api/commits/:hash/diff", async (req, res) => {
+    try {
+        res.json(await getCommitDiff(workspaceDirFor(req.query.chatId), req.params.hash));
     } catch (e) {
         res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
     }

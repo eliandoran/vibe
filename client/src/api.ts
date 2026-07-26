@@ -3,7 +3,7 @@
  * `apps/client/src/services/llm_chat.ts` (streamChatCompletion).
  */
 
-import type { ChatMessage, ChatSummary, DevServerLogsResponse, DevServerStatus, DiffResponse, EffortLevel, FsListing, ModelOption, RepoInfo, StoredChat, StreamChunk, UsageResponse, WorkspaceRequest } from "../../shared/protocol.ts";
+import type { ChatMessage, ChatSummary, CommitLogResponse, DevServerLogsResponse, DevServerStatus, DiffResponse, EffortLevel, FsListing, ModelOption, RepoInfo, StoredChat, StreamChunk, UsageResponse, WorkspaceRequest } from "../../shared/protocol.ts";
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, init);
@@ -52,6 +52,16 @@ export const fetchDiff = (chatId?: string) =>
 /** URL for one side of an image file's preview in the diff panel. */
 export const diffBlobUrl = (path: string, side: "old" | "new", chatId?: string) =>
     `/api/diff/blob?path=${encodeURIComponent(path)}&side=${side}${chatId ? `&chatId=${encodeURIComponent(chatId)}` : ""}`;
+
+/** Recent commits on the current branch of a chat's workspace. */
+export const fetchCommits = (chatId?: string) =>
+    json<CommitLogResponse>(`/api/commits${chatId ? `?chatId=${encodeURIComponent(chatId)}` : ""}`);
+
+/** The diff a single commit introduced, against its first parent. */
+export const fetchCommitDiff = (hash: string, chatId?: string) =>
+    json<DiffResponse>(
+        `/api/commits/${encodeURIComponent(hash)}/diff${chatId ? `?chatId=${encodeURIComponent(chatId)}` : ""}`
+    );
 export const fetchChat = (id: string) => json<StoredChat>(`/api/chats/${id}`);
 export const createChat = (model?: string, effort?: EffortLevel, workspace?: WorkspaceRequest) =>
     json<StoredChat>("/api/chats", {

@@ -871,6 +871,13 @@ body {
     text-align: center;
 }
 
+/* Inline status line for one section, as opposed to the whole-panel .diff-empty. */
+.diff-note {
+    padding: 4px 4px 0;
+    color: var(--text-dim);
+    font-size: 0.85rem;
+}
+
 .diff-file {
     border: 1px solid var(--border);
     border-radius: 8px;
@@ -1097,6 +1104,127 @@ body {
 .diff-image-side figcaption {
     font-size: 0.72rem;
     font-weight: 600;
+}
+
+/* ---- Commit history (inside the Changes tab) ---- */
+
+.commit-log {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.commit-log-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    color: var(--text-dim);
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.commit-log-title::-webkit-details-marker {
+    display: none;
+}
+
+.commit-log-title:hover {
+    background: var(--bg-hover);
+}
+
+.commit-caret {
+    flex-shrink: 0;
+    font-size: 0.7rem;
+    transition: transform 0.12s ease;
+}
+
+.commit-log[open] .commit-caret {
+    transform: rotate(90deg);
+}
+
+.commit-log-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-raised);
+}
+
+.commit-branch {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 0.78rem;
+    font-weight: 400;
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--accent);
+}
+
+.commit {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.commit > summary {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 7px 10px;
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+}
+
+.commit > summary::-webkit-details-marker {
+    display: none;
+}
+
+.commit > summary:hover {
+    background: var(--bg-hover);
+}
+
+.commit-hash {
+    flex-shrink: 0;
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 0.76rem;
+    color: var(--text-dim);
+}
+
+.commit-subject {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.82rem;
+}
+
+.commit-meta {
+    flex-shrink: 0;
+    color: var(--text-dim);
+    font-size: 0.72rem;
+    white-space: nowrap;
+}
+
+.commit-diff {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-raised);
 }
 
 .timeline {
