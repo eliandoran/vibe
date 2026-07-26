@@ -25,7 +25,12 @@ function findToolCall(blocks: ContentBlock[], toolCallId: string): ToolCallBlock
     return undefined;
 }
 
+function getInitialTheme(): "light" | "dark" {
+    return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+}
+
 export function App() {
+    const [theme, setTheme] = useState<"light" | "dark">(getInitialTheme);
     const [workspace, setWorkspace] = useState("");
     const [models, setModels] = useState<ModelOption[]>([]);
     const [chats, setChats] = useState<ChatSummary[]>([]);
@@ -185,6 +190,13 @@ export function App() {
         }
     }, [send]);
 
+    const toggleTheme = useCallback(() => {
+        const next = theme === "light" ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", next);
+        localStorage.setItem("theme", next);
+        setTheme(next);
+    }, [theme]);
+
     const setModel = useCallback((model: string) => {
         if (!chat) {
             return;
@@ -213,11 +225,16 @@ export function App() {
             <main class="main">
                 <header class="topbar">
                     <span class="chat-title">{chat?.title ?? "New chat"}</span>
-                    <select class="model-picker" disabled={streaming || !chat}
-                        value={chat?.model ?? defaultModel}
-                        onChange={e => setModel((e.target as HTMLSelectElement).value)}>
-                        {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                    </select>
+                    <div class="topbar-actions">
+                        <select class="model-picker" disabled={streaming || !chat}
+                            value={chat?.model ?? defaultModel}
+                            onChange={e => setModel((e.target as HTMLSelectElement).value)}>
+                            {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                        </select>
+                        <button class="theme-toggle" title="Toggle theme" onClick={toggleTheme}>
+                            {theme === "light" ? "🌙" : "☀️"}
+                        </button>
+                    </div>
                 </header>
                 <div class="timeline" ref={scrollRef}>
                     {messages.length === 0 && (

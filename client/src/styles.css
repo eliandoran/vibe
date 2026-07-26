@@ -18,6 +18,20 @@
     font-size: 15px;
 }
 
+:root[data-theme="light"] {
+    --bg: #f7f7f9;
+    --bg-panel: #ffffff;
+    --bg-raised: #ffffff;
+    --bg-hover: #ececf1;
+    --border: #dededf;
+    --text: #1c1c22;
+    --text-dim: #6b6b76;
+    --accent: #6c5ce7;
+    --accent-soft: #ece9fc;
+    --error: #c8382f;
+    --ok: #1f8f5f;
+}
+
 html, body, #app {
     height: 100%;
 }
@@ -146,6 +160,12 @@ body {
     white-space: nowrap;
 }
 
+.topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
 .model-picker {
     background: var(--bg-raised);
     color: var(--text);
@@ -153,6 +173,21 @@ body {
     border-radius: 6px;
     padding: 6px 8px;
     font-size: 0.85rem;
+}
+
+.theme-toggle {
+    background: var(--bg-raised);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 0.9rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.theme-toggle:hover {
+    background: var(--bg-hover);
 }
 
 .timeline {
