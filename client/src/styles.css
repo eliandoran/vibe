@@ -253,6 +253,27 @@ body {
     white-space: nowrap;
 }
 
+/* Worktree/repo badge next to the chat title. */
+.workspace-badge {
+    flex-shrink: 0;
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 0.75rem;
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 220px;
+}
+
+/* Worktree/repo marker on a sidebar chat entry. */
+.chat-item-workspace {
+    flex-shrink: 0;
+    font-size: 0.8rem;
+}
+
 .topbar-actions {
     display: flex;
     align-items: center;

@@ -63,6 +63,14 @@ Open http://localhost:5173 (dev) or http://localhost:3300 (prod).
 - **Full-tool agent** — the standard Claude Code system prompt and toolset,
   running in the workspace directory. Whatever Claude Code can do in a
   terminal, it can do here.
+- **Worktrees & parallel chats** — a new chat can opt into its own git worktree
+  (picker next to the model selector): a dedicated checkout under
+  `data/worktrees/<chatId>` on branch `vibe/<chatId>`, so several chats can
+  edit the same repo concurrently without conflicts. The diff panel shows the
+  uncommitted changes of the viewed chat's workspace. Deleting the chat
+  removes the checkout but keeps the branch. Additional repositories can be
+  registered via `POST /api/repos {"path": …}` and chosen per chat — shared or
+  worktree.
 
 ## Layout
 
@@ -73,5 +81,7 @@ server/agent.ts      Claude Agent SDK driver (sessions, resume, chunk mapping)
 server/claude_binary.ts  Locates and probes the claude CLI
 server/store.ts      JSON chat persistence
 server/sessions.ts   chatId → agent-session mapping (persisted)
+server/worktrees.ts  Per-chat git worktree lifecycle
+server/repos.ts      Registry of repositories chats may work in
 client/src/          Preact SPA: chat list, streamed markdown, tool cards
 ```

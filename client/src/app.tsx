@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
-import type { ChatSummary, ContentBlock, DevServerStatus, DiffFile, DiffResponse, EffortLevel, ModelOption, StoredChat, StoredMessage, ToolCallBlock, UsageLimit, UsageResponse } from "../../shared/protocol.ts";
+import type { ChatSummary, ContentBlock, DevServerStatus, DiffFile, DiffResponse, EffortLevel, ModelOption, RepoInfo, StoredChat, StoredMessage, ToolCallBlock, UsageLimit, UsageResponse, WorkspaceRequest } from "../../shared/protocol.ts";
 import { DEFAULT_EFFORT, EFFORT_LEVELS, messageText } from "../../shared/protocol.ts";
 import { applyChunk, newAssistantMessage } from "../../shared/assembly.ts";
-import { createChat, diffBlobUrl, fetchChat, fetchChats, fetchDevServer, fetchDevServerLogs, fetchDiff, fetchModels, fetchUsage, fetchWorkspace, removeChat, restartDevServer, startDevServer, stopDevServer, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
+import { createChat, diffBlobUrl, fetchChat, fetchChats, fetchDevServer, fetchDevServerLogs, fetchDiff, fetchModels, fetchRepos, fetchUsage, fetchWorkspace, removeChat, restartDevServer, startDevServer, stopDevServer, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { highlightLine, languageForPath } from "./highlight.ts";
 
@@ -24,6 +24,25 @@ const EFFORT_LABELS: Record<EffortLevel, string> = {
 };
 
 type PanelTab = "dev" | "preview" | "diff";
+
+/**
+ * The new-chat workspace picker's value: `sh:<repoPath>` (work directly in the
+ * repo) or `wt:<repoPath>` (spin up a dedicated worktree). Decoded to the wire
+ * shape on chat creation; the default repo's `sh:` choice maps to "no
+ * workspace" — the classic shared-workspace chat.
+ */
+function workspaceRequestFrom(choice: string | undefined, repos: RepoInfo[]): WorkspaceRequest | undefined {
+    if (!choice) {
+        return undefined;
+    }
+    const sep = choice.indexOf(":");
+    const kind = choice.slice(0, sep);
+    const repo = choice.slice(sep + 1);
+    if (kind === "wt") {
+        return { kind: "worktree", repo };
+    }
+    return repo === repos.find(r => r.isDefault)?.path ? undefined : { kind: "shared", repo };
+}
 
 // The open conversation is reflected in the URL hash (#/c/<id>) so a refresh
 // reopens the same note and back/forward navigate between visited chats.
@@ -122,10 +141,12 @@ export function App() {
     const [theme, setTheme] = useState<"light" | "dark">(getInitialTheme);
     const [workspace, setWorkspace] = useState("");
     const [models, setModels] = useState<ModelOption[]>([]);
+    const [repos, setRepos] = useState<RepoInfo[]>([]);
     const [chats, setChats] = useState<ChatSummary[]>([]);
     const [chat, setChat] = useState<StoredChat | null>(null);
     const [pendingModel, setPendingModel] = useState<string | undefined>(undefined);
     const [pendingEffort, setPendingEffort] = useState<EffortLevel | undefined>(undefined);
+    const [pendingWorkspace, setPendingWorkspace] = useState<string | undefined>(undefined);
     const [input, setInput] = useState("");
     // chatId whose turn this client is live-streaming over SSE, or null. Only
     // the viewed chat is ever streamed live; navigating away detaches (below).
@@ -152,16 +173,18 @@ export function App() {
         setChats((await fetchChats()).chats);
     }, []);
 
+    // Scoped to the viewed chat: uncommitted changes in its own workspace
+    // (worktree or other repo), falling back to the shared workspace.
     const loadDiff = useCallback(async () => {
         setDiffLoading(true);
         try {
-            setDiff(await fetchDiff());
+            setDiff(await fetchDiff(chat?.id));
         } catch {
             setDiff({ isRepo: true, files: [] });
         } finally {
             setDiffLoading(false);
         }
-    }, []);
+    }, [chat?.id]);
 
     const togglePanel = useCallback(() => {
         setPanelOpen(open => {
@@ -217,6 +240,7 @@ export function App() {
     useEffect(() => {
         fetchWorkspace().then(w => setWorkspace(w.path)).catch(() => {});
         fetchModels().then(m => setModels(m.models)).catch(() => {});
+        fetchRepos().then(r => setRepos(r.repos)).catch(() => {});
         refreshChats().catch(() => {});
     }, [refreshChats]);
 
@@ -375,10 +399,17 @@ export function App() {
             return;
         }
 
-        // Lazily create the chat on first send.
+        // Lazily create the chat on first send. Worktree provisioning happens
+        // here too — surface a failure (e.g. repo with no commits) in the input.
         let current = chat;
         if (!current) {
-            current = await createChat(pendingModel, pendingEffort);
+            try {
+                current = await createChat(pendingModel, pendingEffort, workspaceRequestFrom(pendingWorkspace, repos));
+            } catch (e) {
+                setInput(raw);
+                alert(e instanceof Error ? e.message : String(e));
+                return;
+            }
             setChat(current);
             chatIdRef.current = current.id;
             replaceChatHash(current.id);
@@ -434,7 +465,7 @@ export function App() {
             }
             await finalize();
         }
-    }, [chat, streamingChatId, refreshChats, pendingModel, pendingEffort]);
+    }, [chat, streamingChatId, refreshChats, pendingModel, pendingEffort, pendingWorkspace, repos]);
 
     // Typed send: pull from the input box and clear it. `sendText` owns the
     // actual turn so buttons (e.g. Commit) can drive it without the textarea.
@@ -513,6 +544,11 @@ export function App() {
                 <header class="topbar">
                     <button class="menu-toggle" title="Toggle sidebar" onClick={() => setSidebarOpen(o => !o)}>☰</button>
                     <span class="chat-title">{chat?.title ?? "New chat"}</span>
+                    {chat?.workspace && (
+                        <span class="workspace-badge" title={chat.workspace.path}>
+                            {chat.workspace.kind === "worktree" ? `🌿 ${chat.workspace.branch}` : `📁 ${basename(chat.workspace.path)}`}
+                        </span>
+                    )}
                     <div class="topbar-actions">
                         <button class={`panel-toggle ${panelOpen ? "active" : ""}`}
                             title={devStatus?.configured ? devStatusTitle(devStatus) : "Dev server & changes"}
@@ -529,7 +565,7 @@ export function App() {
                             <p>Chat with Claude Code about the workspace repo. It can read, edit, run — no questions asked.</p>
                         </div>
                     )}
-                    {messages.map((m, i) => <MessageView key={i} message={m} workspaceRoot={workspace} />)}
+                    {messages.map((m, i) => <MessageView key={i} message={m} workspaceRoot={chat?.workspace?.path ?? workspace} />)}
                 </div>
                 <footer class="input-bar">
                     <textarea
@@ -540,6 +576,16 @@ export function App() {
                         rows={Math.min(8, Math.max(2, input.split("\n").length))}
                     />
                     <div class="input-bar-controls">
+                        {!chat && repos.length > 0 && (
+                            <select class="model-picker workspace-picker" title="Where this chat works"
+                                value={pendingWorkspace ?? `sh:${repos.find(r => r.isDefault)?.path ?? repos[0].path}`}
+                                onChange={e => setPendingWorkspace((e.target as HTMLSelectElement).value)}>
+                                {repos.flatMap(r => [
+                                    <option key={`sh:${r.path}`} value={`sh:${r.path}`}>📁 {r.name}</option>,
+                                    <option key={`wt:${r.path}`} value={`wt:${r.path}`}>🌿 {r.name} · new worktree</option>
+                                ])}
+                            </select>
+                        )}
                         <select class="model-picker" disabled={viewedBusy}
                             value={chat?.model ?? pendingModel ?? defaultModel}
                             onChange={e => setModel((e.target as HTMLSelectElement).value)}>
@@ -574,7 +620,7 @@ export function App() {
                     {panelTab === "dev" && <DevServerView status={devStatus} onStatus={setDevStatus} />}
                     {panelTab === "preview" && <PreviewView status={devStatus} />}
                     {panelTab === "diff" && (
-                        <DiffView diff={diff} loading={diffLoading} busy={viewedBusy}
+                        <DiffView diff={diff} loading={diffLoading} busy={viewedBusy} chatId={chat?.id}
                             onCommit={() => void sendText("/commit")}
                             onRefresh={() => loadDiff().catch(() => {})} />
                     )}
@@ -755,10 +801,11 @@ function DevServerView({ status, onStatus }: {
     );
 }
 
-function DiffView({ diff, loading, busy, onCommit, onRefresh }: {
+function DiffView({ diff, loading, busy, chatId, onCommit, onRefresh }: {
     diff: DiffResponse | null;
     loading: boolean;
     busy: boolean;
+    chatId?: string;
     onCommit: () => void;
     onRefresh: () => void;
 }) {
@@ -797,7 +844,7 @@ function DiffView({ diff, loading, busy, onCommit, onRefresh }: {
                 {!loading && diff?.isRepo && files.length === 0 && (
                     <div class="diff-empty">No changes in the working tree.</div>
                 )}
-                {files.map(f => <DiffFileView key={(f.oldPath ?? "") + f.path} file={f} />)}
+                {files.map(f => <DiffFileView key={(f.oldPath ?? "") + f.path} file={f} chatId={chatId} />)}
             </div>
         </>
     );
@@ -808,7 +855,7 @@ const STATUS_BADGE: Record<DiffFile["status"], string> = {
     added: "A", modified: "M", deleted: "D", renamed: "R", untracked: "U"
 };
 
-function DiffFileView({ file }: { file: DiffFile }) {
+function DiffFileView({ file, chatId }: { file: DiffFile; chatId?: string }) {
     const lang = languageForPath(file.path);
     return (
         <details class="diff-file" open>
@@ -826,7 +873,7 @@ function DiffFileView({ file }: { file: DiffFile }) {
                 </span>
             </summary>
             {file.image
-                ? <DiffImage file={file} />
+                ? <DiffImage file={file} chatId={chatId} />
                 : file.binary
                 ? <div class="diff-binary">Binary file not shown.</div>
                 : file.hunks.map((h, i) => (
@@ -848,7 +895,7 @@ function DiffFileView({ file }: { file: DiffFile }) {
 }
 
 /** Before/after image preview for an image file in the diff. */
-function DiffImage({ file }: { file: DiffFile }) {
+function DiffImage({ file, chatId }: { file: DiffFile; chatId?: string }) {
     const hasOld = file.status !== "added" && file.status !== "untracked";
     const hasNew = file.status !== "deleted";
     const oldPath = file.oldPath ?? file.path;
@@ -856,13 +903,13 @@ function DiffImage({ file }: { file: DiffFile }) {
         <div class="diff-image">
             {hasOld && (
                 <figure class="diff-image-side">
-                    <img src={diffBlobUrl(oldPath, "old")} alt={`${oldPath} (before)`} loading="lazy" />
+                    <img src={diffBlobUrl(oldPath, "old", chatId)} alt={`${oldPath} (before)`} loading="lazy" />
                     <figcaption class="diff-del">Before</figcaption>
                 </figure>
             )}
             {hasNew && (
                 <figure class="diff-image-side">
-                    <img src={diffBlobUrl(file.path, "new")} alt={`${file.path} (after)`} loading="lazy" />
+                    <img src={diffBlobUrl(file.path, "new", chatId)} alt={`${file.path} (after)`} loading="lazy" />
                     <figcaption class="diff-add">{hasOld ? "After" : "Added"}</figcaption>
                 </figure>
             )}
@@ -879,6 +926,11 @@ function ChatListItem({ chat, active, onOpen, onDelete }: {
     return (
         <div class={`chat-item ${active ? "active" : ""}`} onClick={onOpen}>
             {chat.generating && <span class="chat-item-dot" title="Generating…" />}
+            {chat.workspace && (
+                <span class="chat-item-workspace" title={chat.workspace.kind === "worktree" ? `${chat.workspace.branch} · ${chat.workspace.path}` : chat.workspace.path}>
+                    {chat.workspace.kind === "worktree" ? "🌿" : "📁"}
+                </span>
+            )}
             <span class="chat-item-title">{chat.title}</span>
             <button class="chat-item-delete" title="Delete chat"
                 onClick={e => { e.stopPropagation(); onDelete(); }}>×</button>
@@ -942,6 +994,12 @@ function ToolCallCard({ call, workspaceRoot }: { call: ToolCallBlock; workspaceR
             </div>
         </details>
     );
+}
+
+/** Last path segment, for compact workspace labels. */
+function basename(p: string): string {
+    const parts = p.replace(/\/$/, "").split("/");
+    return parts[parts.length - 1] || p;
 }
 
 /** Strip the workspace root prefix so paths display relative to the repo. */

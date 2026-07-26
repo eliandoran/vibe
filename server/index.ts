@@ -10,17 +10,20 @@
 import express from "express";
 import fs from "node:fs";
 import crypto from "node:crypto";
+import path from "node:path";
 
-import { EFFORT_LEVELS, type EffortLevel, type StoredChat, type StreamChunk, type StreamRequest } from "../shared/protocol.ts";
+import { EFFORT_LEVELS, type ChatWorkspace, type EffortLevel, type StoredChat, type StreamChunk, type StreamRequest, type WorkspaceRequest } from "../shared/protocol.ts";
 import { CLIENT_DIST_DIR, DATA_DIR, ensureDataDirs, PORT, WORKSPACE_DIR } from "./config.ts";
 import { autostartDevServer, getDevServerLogs, getDevServerStatus, restartDevServer, startDevServer, stopAllDevServers, stopDevServer } from "./devserver.ts";
 import { getWorkspaceDiff, readImageBlob } from "./git.ts";
 import { getModels } from "./models.ts";
 import { startPreviewProxy } from "./preview.ts";
+import { addRepo, isKnownRepo, listRepos } from "./repos.ts";
 import { isGenerating, startTurn, stopTurn } from "./runner.ts";
 import { forgetSession } from "./sessions.ts";
 import { deleteChat, getChat, listChats, saveChat } from "./store.ts";
 import { getSubscriptionUsage } from "./usage.ts";
+import { createWorktree, removeWorktree } from "./worktrees.ts";
 
 ensureDataDirs();
 
@@ -38,6 +41,25 @@ app.get("/api/workspace", (_req, res) => {
     res.json({ path: WORKSPACE_DIR });
 });
 
+// The repository registry: the default workspace plus any added repos. Chats
+// (shared or worktree) may be placed in any of these.
+app.get("/api/repos", (_req, res) => {
+    res.json({ repos: listRepos() });
+});
+
+app.post("/api/repos", async (req, res) => {
+    const { path: repoPath } = req.body ?? {};
+    if (typeof repoPath !== "string" || !repoPath) {
+        res.status(400).json({ error: "path is required" });
+        return;
+    }
+    try {
+        res.json({ repos: await addRepo(repoPath) });
+    } catch (e) {
+        res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+});
+
 app.get("/api/models", async (_req, res) => {
     res.json({ models: await getModels() });
 });
@@ -48,10 +70,20 @@ app.get("/api/usage", async (_req, res) => {
     res.json(await getSubscriptionUsage());
 });
 
-// The working-tree diff of the workspace repo vs HEAD, for the review panel.
-app.get("/api/diff", async (_req, res) => {
+/**
+ * Resolve the directory a request's `chatId` query points at: the chat's own
+ * workspace when it has one, the shared workspace otherwise.
+ */
+function diffDir(chatId: unknown): string {
+    const workspace = typeof chatId === "string" ? getChat(chatId)?.workspace : undefined;
+    return workspace?.path ?? WORKSPACE_DIR;
+}
+
+// The uncommitted working-tree diff vs HEAD for the review panel — of the
+// shared workspace, or (with ?chatId=) of that chat's workspace.
+app.get("/api/diff", async (req, res) => {
     try {
-        res.json(await getWorkspaceDiff());
+        res.json(await getWorkspaceDiff(diffDir(req.query.chatId)));
     } catch (e) {
         res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
     }
@@ -63,7 +95,7 @@ app.get("/api/diff/blob", async (req, res) => {
     const rel = typeof req.query.path === "string" ? req.query.path : "";
     const side = req.query.side === "old" ? "old" : "new";
     try {
-        const blob = await readImageBlob(rel, side);
+        const blob = await readImageBlob(diffDir(req.query.chatId), rel, side);
         if (!blob) {
             res.status(404).end();
             return;
@@ -119,19 +151,51 @@ app.get("/api/chats", (_req, res) => {
     res.json({ chats: listChats().map(c => ({ ...c, generating: isGenerating(c.id) })) });
 });
 
-app.post("/api/chats", (req, res) => {
-    const { title, model, effort } = req.body ?? {};
+app.post("/api/chats", async (req, res) => {
+    const { title, model, effort, workspace } = req.body ?? {};
+    const id = crypto.randomBytes(8).toString("hex");
+
+    // Provision the requested workspace before the chat exists — a failed
+    // worktree creation must not leave a chat pointing at nothing.
+    let chatWorkspace: ChatWorkspace | undefined;
+    try {
+        chatWorkspace = await provisionWorkspace(workspace as WorkspaceRequest | undefined, id);
+    } catch (e) {
+        res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+        return;
+    }
+
     const chat: StoredChat = {
-        id: crypto.randomBytes(8).toString("hex"),
+        id,
         title: typeof title === "string" && title ? title : "New chat",
         updatedAt: new Date().toISOString(),
         messages: [],
         ...(typeof model === "string" ? { model } : {}),
-        ...(isEffortLevel(effort) ? { effort } : {})
+        ...(isEffortLevel(effort) ? { effort } : {}),
+        ...(chatWorkspace ? { workspace: chatWorkspace } : {})
     };
     saveChat(chat);
     res.json(chat);
 });
+
+/**
+ * Turn a creation request's workspace choice into a stored ChatWorkspace.
+ * Returns undefined for the default (shared workspace in WORKSPACE_DIR), which
+ * is stored as no workspace at all — the pre-worktree shape.
+ */
+async function provisionWorkspace(request: WorkspaceRequest | undefined, chatId: string): Promise<ChatWorkspace | undefined> {
+    if (!request || typeof request !== "object") {
+        return undefined;
+    }
+    const repo = path.resolve(typeof request.repo === "string" && request.repo ? request.repo : WORKSPACE_DIR);
+    if (!isKnownRepo(repo)) {
+        throw new Error(`Unknown repository: ${repo}. Register it via POST /api/repos first.`);
+    }
+    if (request.kind === "worktree") {
+        return await createWorktree(repo, chatId);
+    }
+    return repo === WORKSPACE_DIR ? undefined : { path: repo, kind: "shared" };
+}
 
 app.get("/api/chats/:id", (req, res) => {
     const chat = getChat(req.params.id);
@@ -161,10 +225,16 @@ app.put("/api/chats/:id", (req, res) => {
     res.json(chat);
 });
 
-app.delete("/api/chats/:id", (req, res) => {
+app.delete("/api/chats/:id", async (req, res) => {
     // Stop-and-discard first so a turn in flight can't re-save the file we're
     // about to remove.
+    const chat = getChat(req.params.id);
     stopTurn(req.params.id, true);
+    // A worktree chat takes its checkout with it (uncommitted changes are
+    // discarded); the vibe/<chatId> branch stays, so committed work survives.
+    if (chat?.workspace?.kind === "worktree") {
+        await removeWorktree(chat.workspace);
+    }
     deleteChat(req.params.id);
     forgetSession(req.params.id);
     res.json({ ok: true });

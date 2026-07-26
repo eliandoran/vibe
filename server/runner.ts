@@ -122,7 +122,7 @@ export function startTurn(chat: StoredChat, messages: ChatMessage[], model: stri
     // Fire-and-forget: the loop owns the turn's lifetime, not the request.
     void (async () => {
         try {
-            for await (const chunk of runTurn(messages, { chatId: chat.id, model, effort, signal: abort.signal })) {
+            for await (const chunk of runTurn(messages, { chatId: chat.id, cwd: chat.workspace?.path, model, effort, signal: abort.signal })) {
                 // A user-initiated stop surfaces as an abort error from the SDK;
                 // don't show it as a failure — the partial reply already stands.
                 if (chunk.type === "error" && abort.signal.aborted) {

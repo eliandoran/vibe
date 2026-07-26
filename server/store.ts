@@ -26,7 +26,12 @@ export function listChats(): ChatSummary[] {
         }
         try {
             const chat = JSON.parse(fs.readFileSync(path.join(chatsDir(), file), "utf8")) as StoredChat;
-            summaries.push({ id: chat.id, title: chat.title, updatedAt: chat.updatedAt });
+            summaries.push({
+                id: chat.id,
+                title: chat.title,
+                updatedAt: chat.updatedAt,
+                ...(chat.workspace ? { workspace: chat.workspace } : {})
+            });
         } catch {
             console.error(`[vibe] skipping unreadable chat file: ${file}`);
         }

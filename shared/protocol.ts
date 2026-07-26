@@ -61,6 +61,44 @@ export interface ModelOption {
     isDefault?: boolean;
 }
 
+// ---- Workspaces -----------------------------------------------------------
+
+/**
+ * Where a chat's agent runs. Absent on a chat = the server's default shared
+ * workspace (the pre-worktree behavior). Stored on the chat at creation and
+ * never changed afterwards — Claude Code keys its session state by cwd, so a
+ * chat's directory must stay stable for session resume to work.
+ */
+export interface ChatWorkspace {
+    /** Absolute directory the agent (and the diff panel) operate in. */
+    path: string;
+    /** "shared" = a registered repo itself; "worktree" = a dedicated worktree. */
+    kind: "shared" | "worktree";
+    /** Base repository the worktree was created from (worktree only). */
+    repo?: string;
+    /** Git branch dedicated to this chat, e.g. `vibe/<chatId>` (worktree only). */
+    branch?: string;
+    /** Commit the worktree branched from, kept as metadata (worktree only). */
+    baseCommit?: string;
+}
+
+/** What `POST /api/chats` accepts to place the new chat in a workspace. */
+export interface WorkspaceRequest {
+    kind: "shared" | "worktree";
+    /** Registered repo path; the server's default workspace when absent. */
+    repo?: string;
+}
+
+/** A registered repository, as returned by `GET /api/repos`. */
+export interface RepoInfo {
+    /** Absolute path of the repository. */
+    path: string;
+    /** Display name (the directory's basename). */
+    name: string;
+    /** True for the server's default workspace repo. */
+    isDefault?: boolean;
+}
+
 /** Chat list entry, as returned by `GET /api/chats`. */
 export interface ChatSummary {
     id: string;
@@ -72,6 +110,8 @@ export interface ChatSummary {
      * on disk. The client uses it to show activity and to poll for updates.
      */
     generating?: boolean;
+    /** Where this chat's agent runs; absent = the default shared workspace. */
+    workspace?: ChatWorkspace;
 }
 
 /** Full stored chat, as returned by `GET /api/chats/:id`. */

@@ -3,7 +3,7 @@
  * `apps/client/src/services/llm_chat.ts` (streamChatCompletion).
  */
 
-import type { ChatMessage, ChatSummary, DevServerLogsResponse, DevServerStatus, DiffResponse, EffortLevel, ModelOption, StoredChat, StreamChunk, UsageResponse } from "../../shared/protocol.ts";
+import type { ChatMessage, ChatSummary, DevServerLogsResponse, DevServerStatus, DiffResponse, EffortLevel, ModelOption, RepoInfo, StoredChat, StreamChunk, UsageResponse, WorkspaceRequest } from "../../shared/protocol.ts";
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, init);
@@ -15,19 +15,27 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const fetchWorkspace = () => json<{ path: string }>("/api/workspace");
 export const fetchModels = () => json<{ models: ModelOption[] }>("/api/models");
+export const fetchRepos = () => json<{ repos: RepoInfo[] }>("/api/repos");
 export const fetchChats = () => json<{ chats: ChatSummary[] }>("/api/chats");
 export const fetchUsage = () => json<UsageResponse>("/api/usage");
-export const fetchDiff = () => json<DiffResponse>("/api/diff");
+
+/** Diff of a chat's workspace (its worktree, if it has one), or the shared one. */
+export const fetchDiff = (chatId?: string) =>
+    json<DiffResponse>(`/api/diff${chatId ? `?chatId=${encodeURIComponent(chatId)}` : ""}`);
 
 /** URL for one side of an image file's preview in the diff panel. */
-export const diffBlobUrl = (path: string, side: "old" | "new") =>
-    `/api/diff/blob?path=${encodeURIComponent(path)}&side=${side}`;
+export const diffBlobUrl = (path: string, side: "old" | "new", chatId?: string) =>
+    `/api/diff/blob?path=${encodeURIComponent(path)}&side=${side}${chatId ? `&chatId=${encodeURIComponent(chatId)}` : ""}`;
 export const fetchChat = (id: string) => json<StoredChat>(`/api/chats/${id}`);
-export const createChat = (model?: string, effort?: EffortLevel) =>
+export const createChat = (model?: string, effort?: EffortLevel, workspace?: WorkspaceRequest) =>
     json<StoredChat>("/api/chats", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...(model ? { model } : {}), ...(effort ? { effort } : {}) })
+        body: JSON.stringify({
+            ...(model ? { model } : {}),
+            ...(effort ? { effort } : {}),
+            ...(workspace ? { workspace } : {})
+        })
     });
 
 export const updateChat = (id: string, patch: Partial<StoredChat>) =>

@@ -1,8 +1,8 @@
 /**
- * Read-only git inspection for the diff-review panel. Runs `git` in the
- * workspace to collect the working-tree diff vs HEAD, plus untracked files,
- * and parses the unified-diff output into a structured shape the client can
- * render as an expandable, color-coded review.
+ * Read-only git inspection for the diff-review panel. Runs `git` in a chat's
+ * workspace directory to collect the uncommitted working-tree diff vs HEAD,
+ * plus untracked files, and parses the unified-diff output into a structured
+ * shape the client can render as an expandable, color-coded review.
  *
  * All operations are read-only: no index or working-tree state is mutated.
  */
@@ -13,7 +13,6 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import type { DiffFile, DiffHunk, DiffLine, DiffResponse } from "../shared/protocol.ts";
-import { WORKSPACE_DIR } from "./config.ts";
 
 const run = promisify(execFile);
 
@@ -43,11 +42,11 @@ export function isImagePath(p: string): boolean {
     return imageMime(p) !== undefined;
 }
 
-/** Run a git command in the workspace, returning stdout (empty string on failure). */
-async function git(args: string[]): Promise<string> {
+/** Run a git command in `dir`, returning stdout (empty string on failure). */
+async function git(dir: string, args: string[]): Promise<string> {
     try {
         const { stdout } = await run("git", args, {
-            cwd: WORKSPACE_DIR,
+            cwd: dir,
             maxBuffer: 64 * 1024 * 1024
         });
         return stdout;
@@ -58,11 +57,11 @@ async function git(args: string[]): Promise<string> {
     }
 }
 
-/** Run a git command in the workspace, returning stdout as a Buffer (null on failure). */
-async function gitBuffer(args: string[]): Promise<Buffer | null> {
+/** Run a git command in `dir`, returning stdout as a Buffer (null on failure). */
+async function gitBuffer(dir: string, args: string[]): Promise<Buffer | null> {
     try {
         const { stdout } = await run("git", args, {
-            cwd: WORKSPACE_DIR,
+            cwd: dir,
             maxBuffer: 64 * 1024 * 1024,
             encoding: "buffer"
         });
@@ -73,8 +72,8 @@ async function gitBuffer(args: string[]): Promise<Buffer | null> {
 }
 
 /** The diff base: HEAD if a commit exists, else the empty tree (fresh repo). */
-async function diffBase(): Promise<string> {
-    const head = await git(["rev-parse", "--verify", "HEAD"]);
+async function diffBase(dir: string): Promise<string> {
+    const head = await git(dir, ["rev-parse", "--verify", "HEAD"]);
     return head.trim() ? "HEAD" : EMPTY_TREE;
 }
 
@@ -85,6 +84,7 @@ async function diffBase(): Promise<string> {
  * turns that into a 404. Read-only.
  */
 export async function readImageBlob(
+    dir: string,
     rel: string,
     side: "old" | "new"
 ): Promise<{ data: Buffer; contentType: string } | null> {
@@ -93,7 +93,7 @@ export async function readImageBlob(
         return null; // refuse anything that isn't a known image type
     }
     // Path-traversal guard: the resolved path must stay inside the workspace.
-    const root = path.resolve(WORKSPACE_DIR);
+    const root = path.resolve(dir);
     const abs = path.resolve(root, rel);
     if (abs !== root && !abs.startsWith(root + path.sep)) {
         return null;
@@ -107,24 +107,24 @@ export async function readImageBlob(
         }
     }
 
-    const data = await gitBuffer(["show", `${await diffBase()}:${rel}`]);
+    const data = await gitBuffer(dir, ["show", `${await diffBase(dir)}:${rel}`]);
     return data ? { data, contentType } : null;
 }
 
-/** Collect the workspace diff vs HEAD, including untracked files. */
-export async function getWorkspaceDiff(): Promise<DiffResponse> {
-    const inside = await git(["rev-parse", "--is-inside-work-tree"]);
+/** Collect the uncommitted diff of `dir` vs HEAD, including untracked files. */
+export async function getWorkspaceDiff(dir: string): Promise<DiffResponse> {
+    const inside = await git(dir, ["rev-parse", "--is-inside-work-tree"]);
     if (inside.trim() !== "true") {
         return { isRepo: false, files: [] };
     }
 
-    const diffText = await git(["diff", "--no-color", await diffBase()]);
+    const diffText = await git(dir, ["diff", "--no-color", await diffBase(dir)]);
     const files = parseUnifiedDiff(diffText);
 
     // Untracked files aren't in `git diff`; read them from disk as pure additions.
-    const untracked = await git(["ls-files", "--others", "--exclude-standard", "-z"]);
+    const untracked = await git(dir, ["ls-files", "--others", "--exclude-standard", "-z"]);
     for (const rel of untracked.split("\0").filter(Boolean)) {
-        files.push(untrackedFile(rel));
+        files.push(untrackedFile(dir, rel));
     }
 
     // Flag image files so the client renders a preview instead of a text diff.
@@ -137,8 +137,8 @@ export async function getWorkspaceDiff(): Promise<DiffResponse> {
 }
 
 /** Build a DiffFile for an untracked path by reading its content as all-additions. */
-function untrackedFile(rel: string): DiffFile {
-    const abs = path.join(WORKSPACE_DIR, rel);
+function untrackedFile(dir: string, rel: string): DiffFile {
+    const abs = path.join(dir, rel);
     let hunks: DiffHunk[] = [];
     let additions = 0;
     let binary = false;

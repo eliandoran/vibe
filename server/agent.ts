@@ -34,6 +34,8 @@ const MAX_TURNS = 250;
 
 export interface TurnConfig {
     chatId: string;
+    /** Directory the agent runs in; the shared workspace when absent. */
+    cwd?: string;
     model?: string;
     effort?: EffortLevel;
     signal?: AbortSignal;
@@ -88,7 +90,7 @@ export async function* runTurn(messages: ChatMessage[], config: TurnConfig): Asy
         const response = query({
             prompt,
             options: {
-                ...await buildBaseOptions(),
+                ...await buildBaseOptions(config.cwd ?? WORKSPACE_DIR),
                 model,
                 effort: config.effort ?? DEFAULT_EFFORT,
                 resume,
@@ -228,14 +230,14 @@ export async function* runTurn(messages: ChatMessage[], config: TurnConfig): Asy
     }
 }
 
-/** Options shared by every agent invocation. */
-async function buildBaseOptions(): Promise<AgentOptions> {
+/** Options shared by every agent invocation, anchored to the turn's cwd. */
+async function buildBaseOptions(cwd: string): Promise<AgentOptions> {
     const binaryPath = await resolveClaudeBinaryPath();
     const options: AgentOptions = {
         // Prefer the machine's own Claude Code install; fall back to the SDK's
         // bundled executable when none is found.
         ...(binaryPath ? { pathToClaudeCodeExecutable: binaryPath } : {}),
-        cwd: WORKSPACE_DIR,
+        cwd,
         // The standard Claude Code system prompt — this is a coding agent —
         // plus a guardrail: leave committing to the user (the Commit button /
         // `/commit`), so review happens before anything lands in git history.
@@ -250,7 +252,7 @@ async function buildBaseOptions(): Promise<AgentOptions> {
                 "freely, but leave committing to the user so they can review the " +
                 "diff first. Only commit when the user's message explicitly asks " +
                 "you to." +
-                buildDevServerNote()
+                buildDevServerNote(cwd)
         },
         // Load the workspace repo's CLAUDE.md, skills, and settings, plus the
         // machine user's own configuration.
@@ -287,8 +289,15 @@ async function buildBaseOptions(): Promise<AgentOptions> {
  * the captured output so it can read compile errors and stack traces from the
  * running instance while debugging. The vibe API is unauthenticated on
  * localhost, so restart/start are exposed to the agent as plain curl calls.
+ *
+ * Only emitted for turns running in the shared workspace: the managed dev
+ * server (and the /api/devserver endpoints below) act on WORKSPACE_DIR, so
+ * pointing a worktree chat's agent at them would restart the wrong checkout.
  */
-function buildDevServerNote(): string {
+function buildDevServerNote(cwd: string): string {
+    if (cwd !== WORKSPACE_DIR) {
+        return "";
+    }
     const dev = getDevServerStatus(WORKSPACE_DIR);
     if (!dev.configured) {
         return "";
