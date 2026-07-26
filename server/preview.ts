@@ -1,7 +1,7 @@
 /**
- * Dev-server preview proxy — a plain HTTP server on its own port that forwards
- * every request (and WebSocket upgrade, so HMR works) to the workspace's
- * managed dev server on loopback.
+ * Dev-server preview proxies — one plain HTTP server per workspace, each on
+ * its own port, forwarding every request (and WebSocket upgrade, so HMR works)
+ * to that workspace's managed dev server on loopback.
  *
  * A whole-origin proxy on a dedicated port, rather than a path prefix under
  * the API server, because dev servers assume they own their origin: absolute
@@ -10,17 +10,37 @@
  * losing game. It also makes the preview reachable from other devices (the
  * phone use case) even though Vite and friends bind only to loopback — the
  * proxy listens on all interfaces and connects to loopback from the inside.
+ *
+ * The default workspace's proxy is created at boot on PREVIEW_PORT; other
+ * workspaces (worktree chats, extra repos) get one lazily on their first
+ * dev-server status request, on the next free port scanning up from
+ * PREVIEW_PORT. The client never assumes a port — it reads `previewPort`
+ * from the dev-server status.
  */
 
 import http from "node:http";
 import net from "node:net";
+import path from "node:path";
 
 import { PREVIEW_PORT, WORKSPACE_DIR } from "./config.ts";
 import { getDevServerStatus } from "./devserver.ts";
 
-/** Where to forward: the managed dev server's port, when it could be serving. */
-function targetPort(): number | undefined {
-    const status = getDevServerStatus(WORKSPACE_DIR);
+/** How many ports above PREVIEW_PORT to try before giving up. */
+const PORT_SCAN_LIMIT = 50;
+
+interface PreviewProxy {
+    port: number;
+    server: http.Server;
+}
+
+/** workspace dir → proxy (as a promise, so concurrent ensures share one). */
+const proxies = new Map<string, Promise<PreviewProxy>>();
+/** Ports held by resolved proxies — skipped when allocating the next one. */
+const allocatedPorts = new Set<number>();
+
+/** Where to forward: the workspace's dev-server port, when it could be serving. */
+function targetPort(dir: string): number | undefined {
+    const status = getDevServerStatus(dir);
     return status.state === "running" || status.state === "starting" ? status.port : undefined;
 }
 
@@ -46,9 +66,89 @@ function waitingPage(res: http.ServerResponse): void {
     res.end(WAITING_PAGE);
 }
 
+/**
+ * The proxy port for a workspace, creating the proxy if needed. Idempotent and
+ * safe to call on every status request. Rejects when no port could be bound.
+ */
+export async function ensurePreviewProxy(workspaceDir: string): Promise<number> {
+    const dir = path.resolve(workspaceDir);
+    let entry = proxies.get(dir);
+    if (!entry) {
+        entry = createProxy(dir);
+        proxies.set(dir, entry);
+        // A failed creation must not poison the map — let a later call retry.
+        entry.catch(() => proxies.delete(dir));
+    }
+    return (await entry).port;
+}
+
+/** Shut down a workspace's proxy and release its port (chat deletion). */
+export async function closePreviewProxy(workspaceDir: string): Promise<void> {
+    const dir = path.resolve(workspaceDir);
+    const entry = proxies.get(dir);
+    if (!entry) {
+        return;
+    }
+    proxies.delete(dir);
+    try {
+        const proxy = await entry;
+        allocatedPorts.delete(proxy.port);
+        proxy.server.close();
+        proxy.server.closeAllConnections();
+    } catch {
+        // never bound — nothing to release
+    }
+}
+
+/** Create the default workspace's proxy at boot (it gets PREVIEW_PORT itself). */
 export function startPreviewProxy(): void {
+    ensurePreviewProxy(WORKSPACE_DIR)
+        .then(port => console.log(`[vibe] preview proxy on http://localhost:${port}`))
+        .catch(error => {
+            // The preview is a convenience, not worth taking the API server down over.
+            console.error("[vibe] preview proxy failed:", error instanceof Error ? error.message : error);
+        });
+}
+
+/** Build the proxy server for a workspace and bind it to the next free port. */
+async function createProxy(dir: string): Promise<PreviewProxy> {
+    const server = buildProxyServer(dir);
+    for (let candidate = PREVIEW_PORT; candidate < PREVIEW_PORT + PORT_SCAN_LIMIT; candidate++) {
+        if (allocatedPorts.has(candidate)) {
+            continue;
+        }
+        try {
+            await listen(server, candidate);
+            allocatedPorts.add(candidate);
+            // Errors after binding (rare) must not crash the process.
+            server.on("error", error => {
+                console.error(`[vibe] preview proxy for ${dir} errored:`, error.message);
+            });
+            return { port: candidate, server };
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") {
+                throw error;
+            }
+            // Taken by another process (or another vibe instance) — try the next.
+        }
+    }
+    throw new Error(`no free preview port in ${PREVIEW_PORT}–${PREVIEW_PORT + PORT_SCAN_LIMIT - 1}`);
+}
+
+function listen(server: http.Server, port: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+        const onError = (error: Error) => reject(error);
+        server.once("error", onError);
+        server.listen(port, () => {
+            server.removeListener("error", onError);
+            resolve();
+        });
+    });
+}
+
+function buildProxyServer(dir: string): http.Server {
     const server = http.createServer((req, res) => {
-        const port = targetPort();
+        const port = targetPort(dir);
         if (port === undefined) {
             waitingPage(res);
             return;
@@ -81,7 +181,7 @@ export function startPreviewProxy(): void {
     // WebSocket passthrough (Vite/Next HMR): replay the upgrade request to the
     // dev server verbatim (minus Host), then splice the sockets together.
     server.on("upgrade", (req, socket, head) => {
-        const port = targetPort();
+        const port = targetPort(dir);
         if (port === undefined) {
             socket.destroy();
             return;
@@ -104,13 +204,5 @@ export function startPreviewProxy(): void {
         socket.on("error", () => upstream.destroy());
     });
 
-    server.on("error", (error: NodeJS.ErrnoException) => {
-        // Most likely EADDRINUSE — the preview is a convenience, not worth
-        // taking the API server down over.
-        console.error(`[vibe] preview proxy failed on port ${PREVIEW_PORT}:`, error.message);
-    });
-
-    server.listen(PREVIEW_PORT, () => {
-        console.log(`[vibe] preview proxy on http://localhost:${PREVIEW_PORT}`);
-    });
+    return server;
 }

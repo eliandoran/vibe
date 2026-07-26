@@ -48,13 +48,21 @@ export const updateChat = (id: string, patch: Partial<StoredChat>) =>
 export const removeChat = (id: string) => json<{ ok: boolean }>(`/api/chats/${id}`, { method: "DELETE" });
 
 // ---- Managed dev server ----------------------------------------------------
+// All calls are workspace-scoped: pass the viewed chat's id to act on that
+// chat's workspace (its worktree/repo); omit it for the shared workspace.
 
-export const fetchDevServer = () => json<DevServerStatus>("/api/devserver");
-export const fetchDevServerLogs = (lines: number) =>
-    json<DevServerLogsResponse>(`/api/devserver/logs?lines=${lines}`);
-export const startDevServer = () => json<DevServerStatus>("/api/devserver/start", { method: "POST" });
-export const stopDevServer = () => json<DevServerStatus>("/api/devserver/stop", { method: "POST" });
-export const restartDevServer = () => json<DevServerStatus>("/api/devserver/restart", { method: "POST" });
+const chatScope = (chatId?: string) => (chatId ? `?chatId=${encodeURIComponent(chatId)}` : "");
+
+export const fetchDevServer = (chatId?: string) =>
+    json<DevServerStatus>(`/api/devserver${chatScope(chatId)}`);
+export const fetchDevServerLogs = (lines: number, chatId?: string) =>
+    json<DevServerLogsResponse>(`/api/devserver/logs?lines=${lines}${chatId ? `&chatId=${encodeURIComponent(chatId)}` : ""}`);
+export const startDevServer = (chatId?: string) =>
+    json<DevServerStatus>(`/api/devserver/start${chatScope(chatId)}`, { method: "POST" });
+export const stopDevServer = (chatId?: string) =>
+    json<DevServerStatus>(`/api/devserver/stop${chatScope(chatId)}`, { method: "POST" });
+export const restartDevServer = (chatId?: string) =>
+    json<DevServerStatus>(`/api/devserver/restart${chatScope(chatId)}`, { method: "POST" });
 
 /** Ask the server to stop a turn generating in the background. */
 export const stopTurn = (id: string) =>

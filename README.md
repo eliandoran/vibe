@@ -71,6 +71,13 @@ Open http://localhost:5173 (dev) or http://localhost:3300 (prod).
   removes the checkout but keeps the branch. Additional repositories can be
   registered via `POST /api/repos {"path": …}` and chosen per chat — shared or
   worktree.
+- **Per-workspace dev servers** — every workspace optionally gets its own
+  managed dev server: configured by the workspace's `.vibe.json`
+  (`devCommand`, `devPort`, `devAutostart`), which worktrees inherit from
+  their repo. The dev panel, preview, and the agent's restart endpoints all
+  follow the viewed chat's workspace, and each workspace gets its own preview
+  proxy on the next free port above `VIBE_PREVIEW_PORT` (dev servers of
+  deleted chats are stopped automatically).
 
 ## Layout
 

@@ -12,12 +12,12 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import path from "node:path";
 
-import { EFFORT_LEVELS, type ChatWorkspace, type EffortLevel, type StoredChat, type StreamChunk, type StreamRequest, type WorkspaceRequest } from "../shared/protocol.ts";
+import { EFFORT_LEVELS, type ChatWorkspace, type DevServerStatus, type EffortLevel, type StoredChat, type StreamChunk, type StreamRequest, type WorkspaceRequest } from "../shared/protocol.ts";
 import { CLIENT_DIST_DIR, DATA_DIR, ensureDataDirs, PORT, WORKSPACE_DIR } from "./config.ts";
 import { autostartDevServer, getDevServerLogs, getDevServerStatus, restartDevServer, startDevServer, stopAllDevServers, stopDevServer } from "./devserver.ts";
 import { getWorkspaceDiff, readImageBlob } from "./git.ts";
 import { getModels } from "./models.ts";
-import { startPreviewProxy } from "./preview.ts";
+import { closePreviewProxy, ensurePreviewProxy, startPreviewProxy } from "./preview.ts";
 import { addRepo, isKnownRepo, listRepos } from "./repos.ts";
 import { isGenerating, startTurn, stopTurn } from "./runner.ts";
 import { forgetSession } from "./sessions.ts";
@@ -72,9 +72,10 @@ app.get("/api/usage", async (_req, res) => {
 
 /**
  * Resolve the directory a request's `chatId` query points at: the chat's own
- * workspace when it has one, the shared workspace otherwise.
+ * workspace when it has one, the shared workspace otherwise. Used by every
+ * workspace-scoped route (diff, dev server, preview).
  */
-function diffDir(chatId: unknown): string {
+function workspaceDirFor(chatId: unknown): string {
     const workspace = typeof chatId === "string" ? getChat(chatId)?.workspace : undefined;
     return workspace?.path ?? WORKSPACE_DIR;
 }
@@ -83,7 +84,7 @@ function diffDir(chatId: unknown): string {
 // shared workspace, or (with ?chatId=) of that chat's workspace.
 app.get("/api/diff", async (req, res) => {
     try {
-        res.json(await getWorkspaceDiff(diffDir(req.query.chatId)));
+        res.json(await getWorkspaceDiff(workspaceDirFor(req.query.chatId)));
     } catch (e) {
         res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
     }
@@ -95,7 +96,7 @@ app.get("/api/diff/blob", async (req, res) => {
     const rel = typeof req.query.path === "string" ? req.query.path : "";
     const side = req.query.side === "old" ? "old" : "new";
     try {
-        const blob = await readImageBlob(diffDir(req.query.chatId), rel, side);
+        const blob = await readImageBlob(workspaceDirFor(req.query.chatId), rel, side);
         if (!blob) {
             res.status(404).end();
             return;
@@ -111,33 +112,51 @@ app.get("/api/diff/blob", async (req, res) => {
 });
 
 // ---- Managed dev server ----------------------------------------------------
-// All routes act on the server's single workspace today; the devserver module
-// itself is keyed by workspace path, ready for multiple workspaces.
+// All routes are workspace-scoped via ?chatId= (the shared workspace without
+// it). A workspace has a dev server only if it is configured for one
+// (.vibe.json devCommand, or the env fallback); its preview proxy is created
+// lazily on the first status request and its port travels in the response.
 
-app.get("/api/devserver", (_req, res) => {
-    res.json(getDevServerStatus(WORKSPACE_DIR));
+/** Status of a workspace's dev server, with its preview-proxy port attached. */
+async function devServerResponse(dir: string): Promise<DevServerStatus> {
+    const status = getDevServerStatus(dir);
+    if (!status.configured) {
+        return status;
+    }
+    const previewPort = await ensurePreviewProxy(dir).catch(() => undefined);
+    return previewPort !== undefined ? { ...status, previewPort } : status;
+}
+
+app.get("/api/devserver", async (req, res) => {
+    res.json(await devServerResponse(workspaceDirFor(req.query.chatId)));
 });
 
 app.get("/api/devserver/logs", (req, res) => {
     const lines = Number(req.query.lines);
-    res.json(getDevServerLogs(WORKSPACE_DIR, Number.isFinite(lines) ? lines : undefined));
+    res.json(getDevServerLogs(workspaceDirFor(req.query.chatId), Number.isFinite(lines) ? lines : undefined));
 });
 
-app.post("/api/devserver/start", (_req, res) => {
+app.post("/api/devserver/start", async (req, res) => {
+    const dir = workspaceDirFor(req.query.chatId);
     try {
-        res.json(startDevServer(WORKSPACE_DIR));
+        startDevServer(dir);
+        res.json(await devServerResponse(dir));
     } catch (e) {
         res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
     }
 });
 
-app.post("/api/devserver/stop", async (_req, res) => {
-    res.json(await stopDevServer(WORKSPACE_DIR));
+app.post("/api/devserver/stop", async (req, res) => {
+    const dir = workspaceDirFor(req.query.chatId);
+    await stopDevServer(dir);
+    res.json(await devServerResponse(dir));
 });
 
-app.post("/api/devserver/restart", async (_req, res) => {
+app.post("/api/devserver/restart", async (req, res) => {
+    const dir = workspaceDirFor(req.query.chatId);
     try {
-        res.json(await restartDevServer(WORKSPACE_DIR));
+        await restartDevServer(dir);
+        res.json(await devServerResponse(dir));
     } catch (e) {
         res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
     }
@@ -232,7 +251,11 @@ app.delete("/api/chats/:id", async (req, res) => {
     stopTurn(req.params.id, true);
     // A worktree chat takes its checkout with it (uncommitted changes are
     // discarded); the vibe/<chatId> branch stays, so committed work survives.
+    // Its dev server and preview proxy must die first — the process is running
+    // inside the checkout being removed.
     if (chat?.workspace?.kind === "worktree") {
+        await stopDevServer(chat.workspace.path).catch(() => {});
+        await closePreviewProxy(chat.workspace.path).catch(() => {});
         await removeWorktree(chat.workspace);
     }
     deleteChat(req.params.id);

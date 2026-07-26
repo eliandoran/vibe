@@ -218,13 +218,15 @@ export function App() {
     }, []);
     const mobileView = sidebarOpen ? "chats" : panelOpen ? panelTab : "chat";
 
+    // Scoped to the viewed chat's workspace: a worktree chat sees (and starts)
+    // its own dev server; the blank state sees the shared workspace's.
     const refreshDevStatus = useCallback(async () => {
         try {
-            setDevStatus(await fetchDevServer());
+            setDevStatus(await fetchDevServer(chat?.id));
         } catch {
             // Leave the last known status; the next poll will retry.
         }
-    }, []);
+    }, [chat?.id]);
 
     // Poll the dev-server status: slowly in the background (the toggle's status
     // dot), faster while its tab is showing or the process is between states.
@@ -617,7 +619,7 @@ export function App() {
                         </button>
                         <button class="diff-icon-btn panel-close" title="Close" onClick={() => setPanelOpen(false)}>×</button>
                     </header>
-                    {panelTab === "dev" && <DevServerView status={devStatus} onStatus={setDevStatus} />}
+                    {panelTab === "dev" && <DevServerView status={devStatus} chatId={chat?.id} onStatus={setDevStatus} />}
                     {panelTab === "preview" && <PreviewView status={devStatus} />}
                     {panelTab === "diff" && (
                         <DiffView diff={diff} loading={diffLoading} busy={viewedBusy} chatId={chat?.id}
@@ -703,8 +705,9 @@ function PreviewView({ status }: { status: DevServerStatus | null }) {
 /** How many log lines the panel tails. */
 const DEV_LOG_LINES = 200;
 
-function DevServerView({ status, onStatus }: {
+function DevServerView({ status, chatId, onStatus }: {
     status: DevServerStatus | null;
+    chatId?: string;
     onStatus: (status: DevServerStatus) => void;
 }) {
     const [logs, setLogs] = useState<string[] | null>(null);
@@ -717,11 +720,11 @@ function DevServerView({ status, onStatus }: {
 
     const loadLogs = useCallback(async () => {
         try {
-            setLogs((await fetchDevServerLogs(DEV_LOG_LINES)).lines);
+            setLogs((await fetchDevServerLogs(DEV_LOG_LINES, chatId)).lines);
         } catch {
             // Transient fetch failure — keep showing the last tail.
         }
-    }, []);
+    }, [chatId]);
 
     useEffect(() => {
         loadLogs().catch(() => {});
@@ -766,11 +769,11 @@ function DevServerView({ status, onStatus }: {
                     {active
                         ? (
                             <>
-                                <button class="dev-btn" disabled={actionBusy} onClick={() => void act(restartDevServer)}>Restart</button>
-                                <button class="dev-btn" disabled={actionBusy} onClick={() => void act(stopDevServer)}>Stop</button>
+                                <button class="dev-btn" disabled={actionBusy} onClick={() => void act(() => restartDevServer(chatId))}>Restart</button>
+                                <button class="dev-btn" disabled={actionBusy} onClick={() => void act(() => stopDevServer(chatId))}>Stop</button>
                             </>
                         )
-                        : <button class="dev-btn dev-btn-primary" disabled={actionBusy} onClick={() => void act(startDevServer)}>Start</button>}
+                        : <button class="dev-btn dev-btn-primary" disabled={actionBusy} onClick={() => void act(() => startDevServer(chatId))}>Start</button>}
                 </div>
             </header>
             <div class="dev-meta">

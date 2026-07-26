@@ -90,7 +90,7 @@ export async function* runTurn(messages: ChatMessage[], config: TurnConfig): Asy
         const response = query({
             prompt,
             options: {
-                ...await buildBaseOptions(config.cwd ?? WORKSPACE_DIR),
+                ...await buildBaseOptions(config.cwd ?? WORKSPACE_DIR, config.chatId),
                 model,
                 effort: config.effort ?? DEFAULT_EFFORT,
                 resume,
@@ -231,7 +231,7 @@ export async function* runTurn(messages: ChatMessage[], config: TurnConfig): Asy
 }
 
 /** Options shared by every agent invocation, anchored to the turn's cwd. */
-async function buildBaseOptions(cwd: string): Promise<AgentOptions> {
+async function buildBaseOptions(cwd: string, chatId: string): Promise<AgentOptions> {
     const binaryPath = await resolveClaudeBinaryPath();
     const options: AgentOptions = {
         // Prefer the machine's own Claude Code install; fall back to the SDK's
@@ -252,7 +252,7 @@ async function buildBaseOptions(cwd: string): Promise<AgentOptions> {
                 "freely, but leave committing to the user so they can review the " +
                 "diff first. Only commit when the user's message explicitly asks " +
                 "you to." +
-                buildDevServerNote(cwd)
+                buildDevServerNote(cwd, chatId)
         },
         // Load the workspace repo's CLAUDE.md, skills, and settings, plus the
         // machine user's own configuration.
@@ -290,19 +290,17 @@ async function buildBaseOptions(cwd: string): Promise<AgentOptions> {
  * running instance while debugging. The vibe API is unauthenticated on
  * localhost, so restart/start are exposed to the agent as plain curl calls.
  *
- * Only emitted for turns running in the shared workspace: the managed dev
- * server (and the /api/devserver endpoints below) act on WORKSPACE_DIR, so
- * pointing a worktree chat's agent at them would restart the wrong checkout.
+ * Dev servers are workspace-scoped: each chat's workspace (shared repo or
+ * worktree) may have its own, so the curl endpoints carry the chatId that the
+ * API resolves back to this turn's workspace directory.
  */
-function buildDevServerNote(cwd: string): string {
-    if (cwd !== WORKSPACE_DIR) {
-        return "";
-    }
-    const dev = getDevServerStatus(WORKSPACE_DIR);
+function buildDevServerNote(cwd: string, chatId: string): string {
+    const dev = getDevServerStatus(cwd);
     if (!dev.configured) {
         return "";
     }
     const api = `http://localhost:${PORT}/api/devserver`;
+    const scope = `?chatId=${chatId}`;
     if (dev.state === "running" || dev.state === "starting") {
         return (
             `\n\nDev server: vibe manages this workspace's dev server (\`${dev.command}\`); ` +
@@ -311,13 +309,13 @@ function buildDevServerNote(cwd: string): string {
             `stdout/stderr is captured to ${dev.logPath}; read that file to see compile ` +
             "errors, stack traces, and hot-reload output when verifying your changes. " +
             "If a change requires a full process restart (dev-server config, .env, " +
-            `dependency installs), run: curl -s -X POST ${api}/restart`
+            `dependency installs), run: curl -s -X POST "${api}/restart${scope}"`
         );
     }
     return (
         `\n\nDev server: vibe manages this workspace's dev server (\`${dev.command}\`), ` +
         `currently not running (state: ${dev.state}). Do NOT spawn a dev server with ` +
-        `your own Bash tool. To start the managed one, run: curl -s -X POST ${api}/start ` +
+        `your own Bash tool. To start the managed one, run: curl -s -X POST "${api}/start${scope}" ` +
         `— its output is then captured to ${dev.logPath} for you to read.`
     );
 }
