@@ -21,6 +21,7 @@
         "@types/node": "^22.0.0",
         "concurrently": "^9.0.0",
         "dompurify": "^3.2.0",
+        "highlight.js": "^11.11.1",
         "marked": "^15.0.0",
         "preact": "^10.26.0",
         "typescript": "^5.8.0",

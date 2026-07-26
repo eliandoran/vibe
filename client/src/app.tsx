@@ -5,6 +5,7 @@ import { messageText } from "../../shared/protocol.ts";
 import { applyChunk, newAssistantMessage } from "../../shared/assembly.ts";
 import { createChat, diffBlobUrl, fetchChat, fetchChats, fetchDevServer, fetchDevServerLogs, fetchDiff, fetchModels, fetchUsage, fetchWorkspace, removeChat, restartDevServer, startDevServer, stopDevServer, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
 import { renderMarkdown } from "./markdown.ts";
+import { highlightLine, languageForPath } from "./highlight.ts";
 
 function getInitialTheme(): "light" | "dark" {
     return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
@@ -740,6 +741,7 @@ const STATUS_BADGE: Record<DiffFile["status"], string> = {
 };
 
 function DiffFileView({ file }: { file: DiffFile }) {
+    const lang = languageForPath(file.path);
     return (
         <details class="diff-file" open>
             <summary>
@@ -765,7 +767,10 @@ function DiffFileView({ file }: { file: DiffFile }) {
                         {h.lines.map((l, j) => (
                             <div key={j} class={`diff-line diff-line-${l.kind}`}>
                                 <span class="diff-marker">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span>
-                                <span class="diff-content">{l.content || " "}</span>
+                                <span
+                                    class="diff-content hljs"
+                                    dangerouslySetInnerHTML={{ __html: l.content ? highlightLine(l.content, lang) : " " }}
+                                />
                             </div>
                         ))}
                     </div>
