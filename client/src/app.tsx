@@ -29,6 +29,7 @@ export function App() {
     const liveMessage = useRef<StoredMessage | null>(null);
     const [, setTick] = useState(0);
     const bump = () => setTick(t => t + 1);
+    const [sidebarOpen, setSidebarOpen] = useState(false);
     const [diffOpen, setDiffOpen] = useState(false);
     const [diff, setDiff] = useState<DiffResponse | null>(null);
     const [diffLoading, setDiffLoading] = useState(false);
@@ -279,18 +280,20 @@ export function App() {
 
     return (
         <div class="layout">
-            <aside class="sidebar">
-                <button class="new-chat" onClick={newChat}>+ New chat</button>
+            {sidebarOpen && <div class="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
+            <aside class={`sidebar ${sidebarOpen ? "open" : ""}`}>
+                <button class="new-chat" onClick={() => { newChat(); setSidebarOpen(false); }}>+ New chat</button>
                 <div class="chat-list">
                     {chats.map(c => (
                         <ChatListItem key={c.id} chat={c} active={c.id === chat?.id}
-                            onOpen={() => openChat(c.id)} onDelete={() => deleteChatById(c.id)} />
+                            onOpen={() => { openChat(c.id); setSidebarOpen(false); }} onDelete={() => deleteChatById(c.id)} />
                     ))}
                 </div>
                 <div class="workspace" title={workspace}>📁 {workspace}</div>
             </aside>
             <main class="main">
                 <header class="topbar">
+                    <button class="menu-toggle" title="Toggle sidebar" onClick={() => setSidebarOpen(o => !o)}>☰</button>
                     <span class="chat-title">{chat?.title ?? "New chat"}</span>
                     <div class="topbar-actions">
                         <select class="model-picker" disabled={viewedBusy}
@@ -300,7 +303,7 @@ export function App() {
                         </select>
                         <button class={`diff-toggle ${diffOpen ? "active" : ""}`}
                             title="Review changes in the workspace" onClick={toggleDiff}>
-                            ± Changes
+                            <span aria-hidden="true">±</span><span class="diff-toggle-label"> Changes</span>
                         </button>
                         <button class="theme-toggle" title="Toggle theme" onClick={toggleTheme}>
                             {theme === "light" ? "🌙" : "☀️"}
