@@ -20,6 +20,7 @@ import { startPreviewProxy } from "./preview.ts";
 import { isGenerating, startTurn, stopTurn } from "./runner.ts";
 import { forgetSession } from "./sessions.ts";
 import { deleteChat, getChat, listChats, saveChat } from "./store.ts";
+import { getSubscriptionUsage } from "./usage.ts";
 
 ensureDataDirs();
 
@@ -34,6 +35,12 @@ app.get("/api/workspace", (_req, res) => {
 
 app.get("/api/models", (_req, res) => {
     res.json({ models: MODELS });
+});
+
+// Claude subscription usage (the `/usage` view) for the sidebar meter. The
+// module throttles and caches, so hitting this per client poll is cheap.
+app.get("/api/usage", async (_req, res) => {
+    res.json(await getSubscriptionUsage());
 });
 
 // The working-tree diff of the workspace repo vs HEAD, for the review panel.

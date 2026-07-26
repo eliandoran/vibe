@@ -181,6 +181,42 @@ export interface DevServerLogsResponse {
     logPath?: string;
 }
 
+// ---- Subscription usage ----------------------------------------------------
+
+/**
+ * One rate-limit bucket from Claude Code's subscription usage endpoint — a
+ * single bar in the `/usage`-style sidebar meter.
+ */
+export interface UsageLimit {
+    /** Bucket group, e.g. `"session"` (the 5-hour window) or `"weekly"`. */
+    group: string;
+    /** Percent of the limit consumed, 0–100. */
+    percent: number;
+    /** Anthropic's own severity label for the bucket, e.g. `"normal"`. */
+    severity: string;
+    /** ISO timestamp when this bucket resets, when known. */
+    resetsAt?: string;
+    /** Label for a model/surface-scoped bucket (e.g. `"Fable"`), when scoped. */
+    scopeLabel?: string;
+    /** True when this is the bucket currently binding the account. */
+    isActive: boolean;
+}
+
+/**
+ * Response of `GET /api/usage` — Claude subscription quota, the data behind
+ * Claude Code's own `/usage` view. Read best-effort from an undocumented
+ * endpoint (see `server/usage.ts`), so `error` may be set with `limits` empty.
+ */
+export interface UsageResponse {
+    limits: UsageLimit[];
+    /** ISO time the server last fetched this from Anthropic. */
+    fetchedAt: string;
+    /** True when `limits` is the last good data served past a failed refresh. */
+    stale?: boolean;
+    /** Set when usage is unavailable (not authenticated, rate limited, …). */
+    error?: string;
+}
+
 /** Extract the plain text of a stored message (for transcripts sent to the server). */
 export function messageText(content: string | ContentBlock[]): string {
     if (typeof content === "string") {

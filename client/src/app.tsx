@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
-import type { ChatSummary, ContentBlock, DevServerStatus, DiffFile, DiffResponse, ModelOption, StoredChat, StoredMessage, ToolCallBlock } from "../../shared/protocol.ts";
+import type { ChatSummary, ContentBlock, DevServerStatus, DiffFile, DiffResponse, ModelOption, StoredChat, StoredMessage, ToolCallBlock, UsageLimit, UsageResponse } from "../../shared/protocol.ts";
 import { messageText } from "../../shared/protocol.ts";
 import { applyChunk, newAssistantMessage } from "../../shared/assembly.ts";
-import { createChat, diffBlobUrl, fetchChat, fetchChats, fetchDevServer, fetchDevServerLogs, fetchDiff, fetchModels, fetchWorkspace, removeChat, restartDevServer, startDevServer, stopDevServer, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
+import { createChat, diffBlobUrl, fetchChat, fetchChats, fetchDevServer, fetchDevServerLogs, fetchDiff, fetchModels, fetchUsage, fetchWorkspace, removeChat, restartDevServer, startDevServer, stopDevServer, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
 import { renderMarkdown } from "./markdown.ts";
 
 function getInitialTheme(): "light" | "dark" {
@@ -36,6 +36,76 @@ function replaceChatHash(id: string | null) {
     if (location.hash !== target) {
         history.replaceState(null, "", target);
     }
+}
+
+/** How often the sidebar usage meter refreshes (the server caches for ~60s). */
+const USAGE_POLL_MS = 90_000;
+
+/**
+ * Sidebar-footer meter for Claude subscription usage — the same 5-hour / weekly
+ * quota Claude Code's own `/usage` shows. Global, slow-moving account state, so
+ * it lives with the workspace chip rather than in the per-chat chrome.
+ */
+function UsageMeter() {
+    const [usage, setUsage] = useState<UsageResponse | null>(null);
+
+    useEffect(() => {
+        let alive = true;
+        const load = () => fetchUsage().then(u => { if (alive) setUsage(u); }).catch(() => {});
+        load();
+        const timer = window.setInterval(load, USAGE_POLL_MS);
+        return () => { alive = false; window.clearInterval(timer); };
+    }, []);
+
+    if (!usage) {
+        return <div class="usage-meter usage-meter--empty">Usage…</div>;
+    }
+    if (usage.limits.length === 0) {
+        return <div class="usage-meter usage-meter--empty" title={usage.error}>{usage.error ?? "Usage unavailable"}</div>;
+    }
+    return (
+        <div class="usage-meter">
+            {usage.limits.map((l, i) => <UsageBar key={i} limit={l} />)}
+            {usage.stale && <div class="usage-stale" title={usage.error}>last known values</div>}
+        </div>
+    );
+}
+
+function UsageBar({ limit }: { limit: UsageLimit }) {
+    const level = limit.percent >= 90 || /crit|exceed|block/i.test(limit.severity) ? "crit"
+        : limit.percent >= 75 || /warn|high/i.test(limit.severity) ? "warn"
+            : "ok";
+    const reset = resetText(limit.resetsAt);
+    const label = usageLabel(limit);
+    return (
+        <div class="usage-row" title={reset ? `${label} · ${reset}` : label}>
+            <span class="usage-label">{label}</span>
+            <span class="usage-track">
+                <span class={`usage-fill usage-fill--${level}`} style={{ width: `${limit.percent}%` }} />
+            </span>
+            <span class="usage-pct">{limit.percent}%</span>
+        </div>
+    );
+}
+
+function usageLabel(l: UsageLimit): string {
+    if (l.group === "session") return "5h";
+    if (l.group === "weekly") return l.scopeLabel ? `Wk · ${l.scopeLabel}` : "Weekly";
+    const base = l.group.charAt(0).toUpperCase() + l.group.slice(1);
+    return l.scopeLabel ? `${base} · ${l.scopeLabel}` : base;
+}
+
+/** "resets in 2h 5m" from an ISO timestamp, or undefined when unknown/past. */
+function resetText(resetsAt?: string): string | undefined {
+    if (!resetsAt) return undefined;
+    const ms = new Date(resetsAt).getTime() - Date.now();
+    if (!Number.isFinite(ms)) return undefined;
+    if (ms <= 0) return "resets momentarily";
+    const mins = Math.round(ms / 60000);
+    if (mins < 60) return `resets in ${mins}m`;
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m ? `resets in ${h}h ${m}m` : `resets in ${h}h`;
 }
 
 export function App() {
@@ -395,6 +465,7 @@ export function App() {
                             onOpen={() => { openChat(c.id); setSidebarOpen(false); }} onDelete={() => deleteChatById(c.id)} />
                     ))}
                 </div>
+                <UsageMeter />
                 <div class="workspace" title={workspace}>📁 {workspace}</div>
             </aside>
             <main class="main">

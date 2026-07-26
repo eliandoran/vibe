@@ -3,7 +3,7 @@
  * `apps/client/src/services/llm_chat.ts` (streamChatCompletion).
  */
 
-import type { ChatMessage, ChatSummary, DevServerLogsResponse, DevServerStatus, DiffResponse, ModelOption, StoredChat, StreamChunk } from "../../shared/protocol.ts";
+import type { ChatMessage, ChatSummary, DevServerLogsResponse, DevServerStatus, DiffResponse, ModelOption, StoredChat, StreamChunk, UsageResponse } from "../../shared/protocol.ts";
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, init);
@@ -16,6 +16,7 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 export const fetchWorkspace = () => json<{ path: string }>("/api/workspace");
 export const fetchModels = () => json<{ models: ModelOption[] }>("/api/models");
 export const fetchChats = () => json<{ chats: ChatSummary[] }>("/api/chats");
+export const fetchUsage = () => json<UsageResponse>("/api/usage");
 export const fetchDiff = () => json<DiffResponse>("/api/diff");
 
 /** URL for one side of an image file's preview in the diff panel. */
