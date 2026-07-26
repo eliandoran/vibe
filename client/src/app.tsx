@@ -180,8 +180,8 @@ export function App() {
         }
     }, [chat]);
 
-    const send = useCallback(async () => {
-        const text = input.trim();
+    const sendText = useCallback(async (raw: string) => {
+        const text = raw.trim();
         if (!text || (chat && (streamingChatId === chat.id || chat.generating))) {
             return;
         }
@@ -203,7 +203,6 @@ export function App() {
         const assistant = newAssistantMessage();
         liveMessage.current = assistant;
         setChat({ ...current, messages: priorMessages });
-        setInput("");
         setStreamingChatId(current.id);
 
         const abort = new AbortController();
@@ -244,7 +243,18 @@ export function App() {
             }
             await finalize();
         }
-    }, [chat, input, streamingChatId, refreshChats, pendingModel]);
+    }, [chat, streamingChatId, refreshChats, pendingModel]);
+
+    // Typed send: pull from the input box and clear it. `sendText` owns the
+    // actual turn so buttons (e.g. Commit) can drive it without the textarea.
+    const send = useCallback(() => {
+        const text = input.trim();
+        if (!text) {
+            return;
+        }
+        setInput("");
+        void sendText(text);
+    }, [input, sendText]);
 
     const onInputKeyDown = useCallback((e: KeyboardEvent) => {
         if (e.key === "Enter" && !e.shiftKey) {
@@ -334,15 +344,19 @@ export function App() {
             </main>
             {diffOpen && (
                 <DiffPanel diff={diff} loading={diffLoading}
+                    busy={viewedBusy}
+                    onCommit={() => void sendText("/commit")}
                     onRefresh={() => loadDiff().catch(() => {})} onClose={() => setDiffOpen(false)} />
             )}
         </div>
     );
 }
 
-function DiffPanel({ diff, loading, onRefresh, onClose }: {
+function DiffPanel({ diff, loading, busy, onCommit, onRefresh, onClose }: {
     diff: DiffResponse | null;
     loading: boolean;
+    busy: boolean;
+    onCommit: () => void;
     onRefresh: () => void;
     onClose: () => void;
 }) {
@@ -351,6 +365,8 @@ function DiffPanel({ diff, loading, onRefresh, onClose }: {
         (acc, f) => ({ add: acc.add + f.additions, del: acc.del + f.deletions }),
         { add: 0, del: 0 }
     );
+    // Committing sends a turn, so it needs an idle chat, a repo, and changes.
+    const canCommit = !busy && !loading && diff?.isRepo === true && files.length > 0;
     return (
         <aside class="diff-panel">
             <header class="diff-header">
@@ -363,6 +379,10 @@ function DiffPanel({ diff, loading, onRefresh, onClose }: {
                     </span>
                 )}
                 <div class="diff-header-actions">
+                    <button class="diff-commit-btn" onClick={onCommit} disabled={!canCommit}
+                        title={busy ? "Wait for the current turn to finish" : "Ask the agent to commit these changes"}>
+                        Commit
+                    </button>
                     <button class="diff-icon-btn" title="Refresh" onClick={onRefresh} disabled={loading}>⟳</button>
                     <button class="diff-icon-btn" title="Close" onClick={onClose}>×</button>
                 </div>

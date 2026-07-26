@@ -280,6 +280,30 @@ body {
     gap: 4px;
 }
 
+.diff-commit-btn {
+    background: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    color: white;
+    cursor: pointer;
+    font-size: 0.82rem;
+    font-weight: 600;
+    line-height: 1;
+    padding: 5px 10px;
+}
+
+.diff-commit-btn:hover:not(:disabled) {
+    filter: brightness(1.08);
+}
+
+.diff-commit-btn:disabled {
+    background: none;
+    border-color: var(--border);
+    color: var(--text-dim);
+    opacity: 0.5;
+    cursor: default;
+}
+
 .diff-icon-btn {
     background: none;
     border: 1px solid var(--border);

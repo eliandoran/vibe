@@ -23,6 +23,7 @@ import { createHash } from "node:crypto";
 
 import type { ChatMessage, ModelOption, StreamChunk } from "../shared/protocol.ts";
 import { resolveClaudeBinaryPath } from "./claude_binary.ts";
+import { expandCommand } from "./commands.ts";
 import { WORKSPACE_DIR } from "./config.ts";
 import { getSession, rememberSession } from "./sessions.ts";
 
@@ -70,9 +71,12 @@ export async function* runTurn(messages: ChatMessage[], config: TurnConfig): Asy
     const stored = getSession(config.chatId);
     const resume = stored && stored.transcriptHash === historyHash ? stored.sessionId : undefined;
 
+    // Expand a vibe slash command (e.g. `/commit`) to its full instruction for
+    // the agent only — the stored/replayed message stays terse.
+    const liveText = expandCommand(lastMessage.content);
     const prompt = !resume && history.length > 0
-        ? `${buildHistoryReplay(history)}\n\n${lastMessage.content}`
-        : lastMessage.content;
+        ? `${buildHistoryReplay(history)}\n\n${liveText}`
+        : liveText;
 
     const abortController = new AbortController();
     const onAbort = () => abortController.abort();
