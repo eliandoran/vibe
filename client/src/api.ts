@@ -3,7 +3,7 @@
  * `apps/client/src/services/llm_chat.ts` (streamChatCompletion).
  */
 
-import type { ChatMessage, ChatSummary, DiffResponse, ModelOption, StoredChat, StreamChunk } from "../../shared/protocol.ts";
+import type { ChatMessage, ChatSummary, DevServerLogsResponse, DevServerStatus, DiffResponse, ModelOption, StoredChat, StreamChunk } from "../../shared/protocol.ts";
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, init);
@@ -37,6 +37,15 @@ export const updateChat = (id: string, patch: Partial<StoredChat>) =>
     });
 
 export const removeChat = (id: string) => json<{ ok: boolean }>(`/api/chats/${id}`, { method: "DELETE" });
+
+// ---- Managed dev server ----------------------------------------------------
+
+export const fetchDevServer = () => json<DevServerStatus>("/api/devserver");
+export const fetchDevServerLogs = (lines: number) =>
+    json<DevServerLogsResponse>(`/api/devserver/logs?lines=${lines}`);
+export const startDevServer = () => json<DevServerStatus>("/api/devserver/start", { method: "POST" });
+export const stopDevServer = () => json<DevServerStatus>("/api/devserver/stop", { method: "POST" });
+export const restartDevServer = () => json<DevServerStatus>("/api/devserver/restart", { method: "POST" });
 
 /** Ask the server to stop a turn generating in the background. */
 export const stopTurn = (id: string) =>

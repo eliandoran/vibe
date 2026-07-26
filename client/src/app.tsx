@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
-import type { ChatSummary, ContentBlock, DiffFile, DiffResponse, ModelOption, StoredChat, StoredMessage, ToolCallBlock } from "../../shared/protocol.ts";
+import type { ChatSummary, ContentBlock, DevServerStatus, DiffFile, DiffResponse, ModelOption, StoredChat, StoredMessage, ToolCallBlock } from "../../shared/protocol.ts";
 import { messageText } from "../../shared/protocol.ts";
 import { applyChunk, newAssistantMessage } from "../../shared/assembly.ts";
-import { createChat, diffBlobUrl, fetchChat, fetchChats, fetchDiff, fetchModels, fetchWorkspace, removeChat, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
+import { createChat, diffBlobUrl, fetchChat, fetchChats, fetchDevServer, fetchDevServerLogs, fetchDiff, fetchModels, fetchWorkspace, removeChat, restartDevServer, startDevServer, stopDevServer, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
 import { renderMarkdown } from "./markdown.ts";
 
 function getInitialTheme(): "light" | "dark" {
@@ -33,6 +33,8 @@ export function App() {
     const [diffOpen, setDiffOpen] = useState(false);
     const [diff, setDiff] = useState<DiffResponse | null>(null);
     const [diffLoading, setDiffLoading] = useState(false);
+    const [devOpen, setDevOpen] = useState(false);
+    const [devStatus, setDevStatus] = useState<DevServerStatus | null>(null);
     const abortRef = useRef<AbortController | null>(null);
     // Set while aborting the SSE fetch to *detach* (switch away) rather than to
     // stop the turn — tells finalize() not to clobber the newly-opened chat.
@@ -57,11 +59,39 @@ export function App() {
     const toggleDiff = useCallback(() => {
         setDiffOpen(open => {
             if (!open) {
+                setDevOpen(false);
                 loadDiff().catch(() => {});
             }
             return !open;
         });
     }, [loadDiff]);
+
+    const toggleDev = useCallback(() => {
+        setDevOpen(open => {
+            if (!open) {
+                setDiffOpen(false);
+            }
+            return !open;
+        });
+    }, []);
+
+    const refreshDevStatus = useCallback(async () => {
+        try {
+            setDevStatus(await fetchDevServer());
+        } catch {
+            // Leave the last known status; the next poll will retry.
+        }
+    }, []);
+
+    // Poll the dev-server status: slowly in the background (the chip), faster
+    // while the panel is open or the process is between states.
+    useEffect(() => {
+        refreshDevStatus().catch(() => {});
+        const transitioning = devStatus?.state === "starting" || devStatus?.state === "stopping";
+        const interval = devOpen || transitioning ? 2000 : 8000;
+        const timer = window.setInterval(() => refreshDevStatus().catch(() => {}), interval);
+        return () => window.clearInterval(timer);
+    }, [devOpen, devStatus?.state, refreshDevStatus]);
 
     useEffect(() => {
         fetchWorkspace().then(w => setWorkspace(w.path)).catch(() => {});
@@ -313,6 +343,13 @@ export function App() {
                             onChange={e => setModel((e.target as HTMLSelectElement).value)}>
                             {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
                         </select>
+                        {devStatus?.configured && (
+                            <button class={`dev-chip ${devOpen ? "active" : ""}`}
+                                title={devChipTitle(devStatus)} onClick={toggleDev}>
+                                <span class={`dev-dot dev-dot-${devStatus.state}`} />
+                                <span class="dev-chip-label">{devChipLabel(devStatus)}</span>
+                            </button>
+                        )}
                         <button class={`diff-toggle ${diffOpen ? "active" : ""}`}
                             title="Review changes in the workspace" onClick={toggleDiff}>
                             <span aria-hidden="true">±</span><span class="diff-toggle-label"> Changes</span>
@@ -350,7 +387,125 @@ export function App() {
                     onCommit={() => void sendText("/commit")}
                     onRefresh={() => loadDiff().catch(() => {})} onClose={() => setDiffOpen(false)} />
             )}
+            {devOpen && devStatus && (
+                <DevServerPanel status={devStatus} onStatus={setDevStatus} onClose={() => setDevOpen(false)} />
+            )}
         </div>
+    );
+}
+
+/** Topbar chip label: the port while running, otherwise the lifecycle state. */
+function devChipLabel(status: DevServerStatus): string {
+    if (status.state === "running") {
+        return status.port ? `:${status.port}` : "dev";
+    }
+    return status.state;
+}
+
+function devChipTitle(status: DevServerStatus): string {
+    const parts = [`Dev server ${status.state}`];
+    if (status.command) {
+        parts.push(`· ${status.command}`);
+    }
+    if (status.url) {
+        parts.push(`· ${status.url}`);
+    }
+    return parts.join(" ");
+}
+
+/** How many log lines the panel tails. */
+const DEV_LOG_LINES = 200;
+
+function DevServerPanel({ status, onStatus, onClose }: {
+    status: DevServerStatus;
+    onStatus: (status: DevServerStatus) => void;
+    onClose: () => void;
+}) {
+    const [logs, setLogs] = useState<string[] | null>(null);
+    const [actionError, setActionError] = useState<string | null>(null);
+    const [actionBusy, setActionBusy] = useState(false);
+    const logRef = useRef<HTMLPreElement>(null);
+    // Pin the log view to the bottom as new output arrives, unless the user
+    // scrolled up to read something.
+    const stickToBottom = useRef(true);
+
+    const loadLogs = useCallback(async () => {
+        try {
+            setLogs((await fetchDevServerLogs(DEV_LOG_LINES)).lines);
+        } catch {
+            // Transient fetch failure — keep showing the last tail.
+        }
+    }, []);
+
+    useEffect(() => {
+        loadLogs().catch(() => {});
+        const timer = window.setInterval(() => loadLogs().catch(() => {}), 2000);
+        return () => window.clearInterval(timer);
+    }, [loadLogs]);
+
+    useEffect(() => {
+        const el = logRef.current;
+        if (el && stickToBottom.current) {
+            el.scrollTop = el.scrollHeight;
+        }
+    }, [logs]);
+
+    const act = useCallback(async (action: () => Promise<DevServerStatus>) => {
+        setActionBusy(true);
+        setActionError(null);
+        try {
+            onStatus(await action());
+        } catch (e) {
+            setActionError(e instanceof Error ? e.message : String(e));
+        } finally {
+            setActionBusy(false);
+            loadLogs().catch(() => {});
+        }
+    }, [onStatus, loadLogs]);
+
+    const active = status.state === "running" || status.state === "starting";
+    return (
+        <aside class="diff-panel dev-panel">
+            <header class="diff-header">
+                <span class="diff-title">Dev server</span>
+                <span class={`dev-state dev-state-${status.state}`}>{status.state}</span>
+                <div class="diff-header-actions">
+                    {active
+                        ? (
+                            <>
+                                <button class="dev-btn" disabled={actionBusy} onClick={() => void act(restartDevServer)}>Restart</button>
+                                <button class="dev-btn" disabled={actionBusy} onClick={() => void act(stopDevServer)}>Stop</button>
+                            </>
+                        )
+                        : <button class="dev-btn dev-btn-primary" disabled={actionBusy} onClick={() => void act(startDevServer)}>Start</button>}
+                    <button class="diff-icon-btn" title="Close" onClick={onClose}>×</button>
+                </div>
+            </header>
+            <div class="dev-meta">
+                {status.command && <code class="dev-command" title={status.command}>{status.command}</code>}
+                <span class="dev-meta-details">
+                    {status.state === "running" && status.url && (
+                        <a class="dev-url" href={status.url} target="_blank" rel="noreferrer">{status.url} ↗</a>
+                    )}
+                    {status.pid !== undefined && <span>pid {status.pid}</span>}
+                    {status.state === "crashed" && status.lastExit && (
+                        <span class="dev-exit">
+                            exited {status.lastExit.signal ? `on ${status.lastExit.signal}` : `with code ${status.lastExit.code}`}
+                        </span>
+                    )}
+                </span>
+            </div>
+            {actionError && <div class="dev-error">⚠ {actionError}</div>}
+            <pre class="dev-log" ref={logRef}
+                onScroll={() => {
+                    const el = logRef.current;
+                    if (el) {
+                        stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+                    }
+                }}>
+                {logs === null ? "Loading…" : logs.length > 0 ? logs.join("\n") : "(no output captured yet)"}
+            </pre>
+        </aside>
     );
 }
 
