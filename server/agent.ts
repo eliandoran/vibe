@@ -21,6 +21,7 @@ import { type Options as AgentOptions, query, type SDKAssistantMessage, type SDK
 import { spawn as nodeSpawn } from "node:child_process";
 import { createHash } from "node:crypto";
 
+import { errorMessage } from "../shared/errors.ts";
 import { DEFAULT_EFFORT, type ChatMessage, type EffortLevel, type StreamChunk } from "../shared/protocol.ts";
 import { resolveClaudeBinaryPath } from "./claude_binary.ts";
 import { expandCommand } from "./commands.ts";
@@ -394,7 +395,7 @@ function describeAssistantError(message: SDKAssistantMessage): string | undefine
 }
 
 function describeAgentError(error: unknown): string {
-    const text = error instanceof Error ? error.message : String(error);
+    const text = errorMessage(error);
     if (/ENOENT|spawn/i.test(text)) {
         return `Failed to start Claude Code: ${text}`;
     }

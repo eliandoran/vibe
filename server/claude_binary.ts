@@ -14,6 +14,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { errorMessage } from "../shared/errors.ts";
+
 const execFileAsync = promisify(execFile);
 
 /**
@@ -53,8 +55,7 @@ async function probeBinary(): Promise<string | undefined> {
             shell: process.platform === "win32"
         })).stdout.trim();
     } catch (err) {
-        const detail = err instanceof Error ? err.message : String(err);
-        throw new Error(`Found Claude Code at "${binary}" but it failed to run (${detail}). Ensure it is installed correctly and that you've run \`claude /login\` on this machine.`);
+        throw new Error(`Found Claude Code at "${binary}" but it failed to run (${errorMessage(err)}). Ensure it is installed correctly and that you've run \`claude /login\` on this machine.`);
     }
 
     console.log(`[vibe] using Claude Code at ${binary} (${version})`);

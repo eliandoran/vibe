@@ -3,6 +3,7 @@
  * `apps/client/src/services/llm_chat.ts` (streamChatCompletion).
  */
 
+import { errorMessage } from "../../shared/errors.ts";
 import type { ChatMessage, ChatSummary, CommitLogResponse, DevServerLogsResponse, DevServerStatus, DiffResponse, EffortLevel, FsListing, ModelOption, RepoInfo, StoredChat, StreamChunk, UsageResponse, WorkspaceRequest } from "../../shared/protocol.ts";
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
@@ -130,7 +131,7 @@ export async function streamTurn(
         if (e instanceof DOMException && e.name === "AbortError") {
             throw e;
         }
-        onChunk({ type: "error", error: `Failed to connect: ${e instanceof Error ? e.message : String(e)}` });
+        onChunk({ type: "error", error: `Failed to connect: ${errorMessage(e)}` });
         return;
     }
 
@@ -176,7 +177,7 @@ export async function streamTurn(
         if (e instanceof DOMException && e.name === "AbortError") {
             throw e;
         }
-        onChunk({ type: "error", error: `Stream interrupted: ${e instanceof Error ? e.message : String(e)}` });
+        onChunk({ type: "error", error: `Stream interrupted: ${errorMessage(e)}` });
     } finally {
         reader.releaseLock();
     }

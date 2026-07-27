@@ -22,6 +22,7 @@ import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 
+import { errorMessage } from "../shared/errors.ts";
 import { PREVIEW_PORT, WORKSPACE_DIR } from "./config.ts";
 import { getDevServerStatus } from "./devserver.ts";
 
@@ -106,7 +107,7 @@ export function startPreviewProxy(): void {
         .then(port => console.log(`[vibe] preview proxy on http://localhost:${port}`))
         .catch(error => {
             // The preview is a convenience, not worth taking the API server down over.
-            console.error("[vibe] preview proxy failed:", error instanceof Error ? error.message : error);
+            console.error("[vibe] preview proxy failed:", errorMessage(error));
         });
 }
 

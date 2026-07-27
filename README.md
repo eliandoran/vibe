@@ -81,16 +81,49 @@ Open http://localhost:5173 (dev) or http://localhost:3300 (prod).
   get a system-prompt note describing the format, so the agent can write one
   for a repo vibe has not seen before.
 
+## Tests
+
+```bash
+npm test              # everything, once
+npm run test:watch    # re-run on change
+npm run test:coverage # with a coverage report in coverage/
+```
+
+[Vitest](https://vitest.dev), in two projects: `server` (node) covers
+`server/` + `shared/` + the end-to-end suites, `client` (jsdom) covers the
+client's business logic. Coverage is enforced at **100%** of lines, branches,
+functions and statements; the only exclusions are `server/index.ts` (a
+three-line entry point delegating to `bootstrap.ts`) and the Preact view layer
+`client/src/{app,main}.tsx`, whose logic lives in the covered
+`client/src/logic.ts`.
+
+Nothing in the suite reaches the network or the Claude API: the Agent SDK, the
+model/usage endpoints and dev-server processes are mocked. Git, by contrast, is
+real — the diff, worktree and commit-log suites build throwaway repositories in
+a temp directory (`test/helpers/git.ts`), and the two `test/e2e/` suites drive a
+real listening server, a real child process and a real preview proxy over HTTP.
+Every test file runs in its own sandbox (`test/setup/server.ts`) with private
+`VIBE_DATA_DIR`, `VIBE_WORKSPACE`, `HOME` and preview-port window, so a test run
+can never touch a live instance's data or ports.
+
+CI (`.github/workflows/ci.yml`) runs typecheck, the suite with coverage, and the
+client build on every push and pull request.
+
 ## Layout
 
 ```
 shared/protocol.ts   Wire types: messages, SSE chunks, stored chats
-server/index.ts      Express app: chat CRUD, SSE streaming, static client
+shared/assembly.ts   Folding SSE chunks into a stored message (client + server)
+server/index.ts      Entry point
+server/bootstrap.ts  Listen, autostart dev servers, graceful shutdown
+server/app.ts        Express app: chat CRUD, SSE streaming, static client
 server/agent.ts      Claude Agent SDK driver (sessions, resume, chunk mapping)
 server/claude_binary.ts  Locates and probes the claude CLI
 server/store.ts      JSON chat persistence
 server/sessions.ts   chatId → agent-session mapping (persisted)
 server/worktrees.ts  Per-chat git worktree lifecycle
 server/repos.ts      Registry of repositories chats may work in
-client/src/          Preact SPA: chat list, streamed markdown, tool cards
+client/src/logic.ts  Client business logic: grouping, routing, formatting
+client/src/app.tsx   Preact SPA: chat list, streamed markdown, tool cards
+test/                Vitest suites: unit, API (supertest) and end-to-end
 ```

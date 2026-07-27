@@ -1,128 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
-import type { ChatSummary, CommitInfo, CommitLogResponse, ContentBlock, DevServerStatus, DiffFile, DiffResponse, EffortLevel, FsListing, ModelOption, RepoInfo, StoredChat, StoredMessage, ToolCallBlock, UsageLimit, UsageResponse, WorkspaceRequest } from "../../shared/protocol.ts";
+import type { ChatSummary, CommitInfo, CommitLogResponse, ContentBlock, DevServerStatus, DiffFile, DiffResponse, EffortLevel, FsListing, ModelOption, RepoInfo, StoredChat, StoredMessage, ToolCallBlock, UsageLimit, UsageResponse } from "../../shared/protocol.ts";
 import { DEFAULT_EFFORT, EFFORT_LEVELS, messageText } from "../../shared/protocol.ts";
 import { applyChunk, newAssistantMessage } from "../../shared/assembly.ts";
 import { addRepo as apiAddRepo, createChat, diffBlobUrl, fetchChat, fetchChats, fetchCommitDiff, fetchCommits, fetchDevServer, fetchDevServerLogs, fetchDiff, fetchFs, fetchModels, fetchRepos, fetchUsage, fetchWorkspace, removeChat, removeRepo as apiRemoveRepo, restartDevServer, startDevServer, stopDevServer, stopTurn as apiStopTurn, streamTurn, updateChat } from "./api.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { highlightLine, languageForPath } from "./highlight.ts";
-
-function getInitialTheme(): "light" | "dark" {
-    return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
-}
+import { EFFORT_LABELS, STATUS_BADGE, basename, chatIdFromHash, devStatusTitle, getInitialTheme, groupChats, loadCollapsed, previewToolResult, pushChatHash, relativeTime, replaceChatHash, resetText, toggleCollapsed, toolSummary, usageLabel, usageLevel, workspaceRequestFrom } from "./logic.ts";
 
 /** How often a reopened, still-generating chat re-fetches persisted state. */
 const POLL_INTERVAL_MS = 1000;
 
-/** Display labels for the reasoning-effort picker, same levels as Claude Code. */
-const EFFORT_LABELS: Record<EffortLevel, string> = {
-    low: "Low",
-    medium: "Medium",
-    high: "High",
-    xhigh: "Extra high",
-    max: "Max"
-};
-
 type PanelTab = "dev" | "preview" | "diff";
-
-/**
- * The repository a chat belongs to: a worktree chat's base repo, a shared
- * chat's own repo, or the default workspace when it has no workspace at all.
- * This is the sidebar's grouping key.
- */
-function chatRepo(chat: ChatSummary, defaultRepo: string): string {
-    return chat.workspace?.repo ?? chat.workspace?.path ?? defaultRepo;
-}
-
-interface ChatGroup {
-    repo: string;
-    name: string;
-    chats: ChatSummary[];
-}
-
-/**
- * Bucket chats by repository, ordered to match the registry (so the sidebar
- * and the new-chat picker agree), with chats of deregistered or vanished
- * repos last — they must stay reachable, not disappear.
- */
-function groupChats(chats: ChatSummary[], repos: RepoInfo[], defaultRepo: string): ChatGroup[] {
-    const byRepo = new Map<string, ChatSummary[]>();
-    for (const chat of chats) {
-        const key = chatRepo(chat, defaultRepo);
-        const bucket = byRepo.get(key);
-        if (bucket) {
-            bucket.push(chat);
-        } else {
-            byRepo.set(key, [chat]);
-        }
-    }
-    const groups: ChatGroup[] = [];
-    for (const repo of repos) {
-        const bucket = byRepo.get(repo.path);
-        if (bucket) {
-            groups.push({ repo: repo.path, name: repo.name, chats: bucket });
-            byRepo.delete(repo.path);
-        }
-    }
-    for (const [repo, bucket] of byRepo) {
-        groups.push({ repo, name: basename(repo), chats: bucket });
-    }
-    return groups;
-}
-
-/** Collapsed sidebar groups, persisted so the layout survives a reload. */
-const COLLAPSED_KEY = "collapsedRepoGroups";
-
-function loadCollapsed(): Set<string> {
-    try {
-        const raw = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]") as unknown;
-        return new Set(Array.isArray(raw) ? raw.filter((p): p is string => typeof p === "string") : []);
-    } catch {
-        return new Set();
-    }
-}
-
-/**
- * The new-chat workspace picker's value: `sh:<repoPath>` (work directly in the
- * repo) or `wt:<repoPath>` (spin up a dedicated worktree). Decoded to the wire
- * shape on chat creation; the default repo's `sh:` choice maps to "no
- * workspace" — the classic shared-workspace chat.
- */
-function workspaceRequestFrom(choice: string | undefined, repos: RepoInfo[]): WorkspaceRequest | undefined {
-    if (!choice) {
-        return undefined;
-    }
-    const sep = choice.indexOf(":");
-    const kind = choice.slice(0, sep);
-    const repo = choice.slice(sep + 1);
-    if (kind === "wt") {
-        return { kind: "worktree", repo };
-    }
-    return repo === repos.find(r => r.isDefault)?.path ? undefined : { kind: "shared", repo };
-}
-
-// The open conversation is reflected in the URL hash (#/c/<id>) so a refresh
-// reopens the same note and back/forward navigate between visited chats.
-function chatIdFromHash(): string | null {
-    const m = location.hash.match(/^#\/c\/(.+)$/);
-    return m ? decodeURIComponent(m[1]) : null;
-}
-
-/** Navigate to a chat (or the blank state), recording a history entry. */
-function pushChatHash(id: string | null) {
-    const target = id ? `#/c/${encodeURIComponent(id)}` : "#/";
-    if (location.hash !== target) {
-        location.hash = target;
-    }
-}
-
-/** Align the URL with state already applied locally, without a history entry. */
-function replaceChatHash(id: string | null) {
-    const target = id ? `#/c/${encodeURIComponent(id)}` : "#/";
-    if (location.hash !== target) {
-        history.replaceState(null, "", target);
-    }
-}
 
 /** How often the sidebar usage meter refreshes (the server caches for ~60s). */
 const USAGE_POLL_MS = 90_000;
@@ -158,9 +47,7 @@ function UsageMeter() {
 }
 
 function UsageBar({ limit }: { limit: UsageLimit }) {
-    const level = limit.percent >= 90 || /crit|exceed|block/i.test(limit.severity) ? "crit"
-        : limit.percent >= 75 || /warn|high/i.test(limit.severity) ? "warn"
-            : "ok";
+    const level = usageLevel(limit);
     const reset = resetText(limit.resetsAt);
     const label = usageLabel(limit);
     return (
@@ -172,26 +59,6 @@ function UsageBar({ limit }: { limit: UsageLimit }) {
             <span class="usage-pct">{limit.percent}%</span>
         </div>
     );
-}
-
-function usageLabel(l: UsageLimit): string {
-    if (l.group === "session") return "5h";
-    if (l.group === "weekly") return l.scopeLabel ? `Wk · ${l.scopeLabel}` : "Weekly";
-    const base = l.group.charAt(0).toUpperCase() + l.group.slice(1);
-    return l.scopeLabel ? `${base} · ${l.scopeLabel}` : base;
-}
-
-/** "resets in 2h 5m" from an ISO timestamp, or undefined when unknown/past. */
-function resetText(resetsAt?: string): string | undefined {
-    if (!resetsAt) return undefined;
-    const ms = new Date(resetsAt).getTime() - Date.now();
-    if (!Number.isFinite(ms)) return undefined;
-    if (ms <= 0) return "resets momentarily";
-    const mins = Math.round(ms / 60000);
-    if (mins < 60) return `resets in ${mins}m`;
-    const h = Math.floor(mins / 60);
-    const m = mins % 60;
-    return m ? `resets in ${h}h ${m}m` : `resets in ${h}h`;
 }
 
 export function App() {
@@ -233,18 +100,7 @@ export function App() {
     }, []);
 
     const toggleGroup = useCallback((repo: string) => {
-        setCollapsedGroups(prev => {
-            const next = new Set(prev);
-            if (!next.delete(repo)) {
-                next.add(repo);
-            }
-            try {
-                localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
-            } catch {
-                // private mode / quota — collapsing still works for this session
-            }
-            return next;
-        });
+        setCollapsedGroups(prev => toggleCollapsed(prev, repo));
     }, []);
 
     // Scoped to the viewed chat: uncommitted changes in its own workspace
@@ -765,17 +621,6 @@ export function App() {
     );
 }
 
-function devStatusTitle(status: DevServerStatus): string {
-    const parts = [`Dev server ${status.state}`];
-    if (status.command) {
-        parts.push(`· ${status.command}`);
-    }
-    if (status.url) {
-        parts.push(`· ${status.url}`);
-    }
-    return parts.join(" ");
-}
-
 /**
  * Live preview of the workspace's dev server, through vibe's preview proxy so
  * it works even when the dev server only listens on loopback (the proxy URL is
@@ -962,11 +807,6 @@ function DiffView({ diff, commits, loading, busy, chatId, onCommit, onRefresh }:
     );
 }
 
-/** Status → single-letter badge. */
-const STATUS_BADGE: Record<DiffFile["status"], string> = {
-    added: "A", modified: "M", deleted: "D", renamed: "R", untracked: "U"
-};
-
 function DiffFileView({ file, chatId }: { file: DiffFile; chatId?: string }) {
     const lang = languageForPath(file.path);
     return (
@@ -1099,26 +939,6 @@ function CommitEntry({ commit, chatId }: { commit: CommitInfo; chatId?: string }
             </div>
         </details>
     );
-}
-
-/** Coarse "2 hours ago" for a commit date; falls back to the date itself. */
-function relativeTime(iso: string): string {
-    const then = Date.parse(iso);
-    if (Number.isNaN(then)) {
-        return iso;
-    }
-    const seconds = Math.round((then - Date.now()) / 1000);
-    const units: [Intl.RelativeTimeFormatUnit, number][] = [
-        ["second", 60], ["minute", 60], ["hour", 24], ["day", 7], ["week", 4.35], ["month", 12], ["year", Infinity]
-    ];
-    let value = seconds;
-    for (const [unit, size] of units) {
-        if (Math.abs(value) < size) {
-            return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(Math.round(value), unit);
-        }
-        value /= size;
-    }
-    return iso;
 }
 
 /**
@@ -1325,15 +1145,11 @@ function MessageView({ message, workspaceRoot }: { message: StoredMessage; works
     );
 }
 
-/** How much of a tool result to show before truncating the preview. */
-const RESULT_PREVIEW_LIMIT = 4000;
-
+/** One collapsed tool call: name, one-line summary, and input/result on expand. */
 function ToolCallCard({ call, workspaceRoot }: { call: ToolCallBlock; workspaceRoot: string }) {
     const summary = toolSummary(call, workspaceRoot);
     const running = call.result === undefined;
-    const result = call.result !== undefined && call.result.length > RESULT_PREVIEW_LIMIT
-        ? `${call.result.slice(0, RESULT_PREVIEW_LIMIT)}\n… (${call.result.length.toLocaleString()} chars total)`
-        : call.result;
+    const result = previewToolResult(call.result);
     return (
         <details class={`tool-call ${call.isError ? "tool-error" : ""}`}>
             <summary>
@@ -1349,35 +1165,3 @@ function ToolCallCard({ call, workspaceRoot }: { call: ToolCallBlock; workspaceR
     );
 }
 
-/** Last path segment, for compact workspace labels. */
-function basename(p: string): string {
-    const parts = p.replace(/\/$/, "").split("/");
-    return parts[parts.length - 1] || p;
-}
-
-/** Strip the workspace root prefix so paths display relative to the repo. */
-function relativizePath(value: string, workspaceRoot: string): string {
-    const root = workspaceRoot.replace(/\/$/, "");
-    if (value === root) return ".";
-    if (value.startsWith(`${root}/`)) return value.slice(root.length + 1);
-    return value;
-}
-
-/** A one-line human summary of a tool call (file path, command, pattern…). */
-function toolSummary(call: ToolCallBlock, workspaceRoot: string): string {
-    try {
-        const input = JSON.parse(call.inputJson) as Record<string, unknown>;
-        for (const key of ["file_path", "command", "pattern", "path", "query", "description", "prompt", "url"]) {
-            const raw = input[key];
-            if (typeof raw === "string" && raw) {
-                const value = (key === "file_path" || key === "path") && workspaceRoot
-                    ? relativizePath(raw, workspaceRoot)
-                    : raw;
-                return value.length > 80 ? `${value.slice(0, 80)}…` : value;
-            }
-        }
-    } catch {
-        // Input still streaming or not JSON — no summary yet.
-    }
-    return "";
-}

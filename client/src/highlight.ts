@@ -62,7 +62,7 @@ const NAME_LANG: Record<string, string> = {
 
 /** Determine the highlight.js language for a file path, or null if unknown. */
 export function languageForPath(path: string): string | null {
-    const base = path.split("/").pop()?.toLowerCase() ?? "";
+    const base = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
     if (NAME_LANG[base]) return NAME_LANG[base];
     const dot = base.lastIndexOf(".");
     if (dot <= 0) return null;
