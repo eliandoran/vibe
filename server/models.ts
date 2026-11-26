@@ -83,10 +83,14 @@ export async function getModels(): Promise<ModelOption[]> {
     return cached;
 }
 
-/** The id of the default model, for turns that don't specify one. */
-export async function getDefaultModelId(): Promise<string | undefined> {
-    const models = await getModels();
-    return (models.find(m => m.isDefault) ?? models[0])?.id;
+/**
+ * The id of the default model, for turns that don't specify one. Every list
+ * `getModels` can return carries exactly one default — curation promotes an
+ * entry when no family claimed it, and both fallback lists are flagged — so
+ * there is always one to pick.
+ */
+export async function getDefaultModelId(): Promise<string> {
+    return (await getModels()).find(m => m.isDefault)!.id;
 }
 
 /** Human-readable name for a model id, falling back to the id itself. */

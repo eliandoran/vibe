@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { errorMessage } from "../shared/errors.ts";
 import type { ChatWorkspace } from "../shared/protocol.ts";
 import { DATA_DIR } from "./config.ts";
 
@@ -27,7 +28,7 @@ async function git(cwd: string, args: string[]): Promise<string> {
         return stdout;
     } catch (err) {
         const stderr = (err as { stderr?: string }).stderr?.trim();
-        throw new Error(stderr || (err instanceof Error ? err.message : String(err)));
+        throw new Error(stderr || errorMessage(err));
     }
 }
 
@@ -72,7 +73,7 @@ export async function removeWorktree(workspace: ChatWorkspace): Promise<void> {
     try {
         await git(workspace.repo, ["worktree", "remove", "--force", workspace.path]);
     } catch (err) {
-        console.error(`[vibe] failed to remove worktree ${workspace.path}:`, err instanceof Error ? err.message : err);
+        console.error(`[vibe] failed to remove worktree ${workspace.path}:`, errorMessage(err));
         // The checkout may already be gone (manual rm) — clear stale metadata
         // so the branch can be reused and `git worktree list` stays clean.
         await git(workspace.repo, ["worktree", "prune"]).catch(() => {});

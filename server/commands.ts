@@ -19,5 +19,8 @@ const COMMANDS: Record<string, string> = {
 
 /** Expand `text` if it is exactly a known command; otherwise return it unchanged. */
 export function expandCommand(text: string): string {
-    return COMMANDS[text.trim()] ?? text;
+    const key = text.trim();
+    // `hasOwn`, not a plain lookup: a message of exactly "constructor" or
+    // "toString" would otherwise pick up the inherited Object.prototype member.
+    return Object.hasOwn(COMMANDS, key) ? COMMANDS[key] : text;
 }

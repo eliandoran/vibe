@@ -3,3 +3,4 @@ client/dist/
 data/
 data-dev/
 result
+coverage/

@@ -261,7 +261,9 @@ function handleExit(m: Managed, child: ChildProcess, code: number | null, signal
     }
 
     pushLine(m, `[vibe] dev server exited unexpectedly (code ${code}, signal ${signal})`);
-    const uptime = Date.now() - (m.startedAt ?? 0);
+    // `spawnProcess` stamps `startedAt` before it registers the listener that
+    // gets us here, so there is always a start time to measure from.
+    const uptime = Date.now() - m.startedAt!;
     if (uptime >= STABLE_UPTIME_MS) {
         m.restartAttempts = 0;
     }
@@ -283,7 +285,9 @@ function appendOutput(m: Managed, chunk: Buffer): void {
 
     const text = m.partial + cleaned;
     const parts = text.split(/\r?\n/);
-    m.partial = parts.pop() ?? "";
+    // `split` always yields at least one element; the last is whatever follows
+    // the final newline — the incomplete line to carry into the next chunk.
+    m.partial = parts.pop()!;
     if (m.partial.length > 8192) {
         // pathological line with no newline — flush it rather than grow forever
         parts.push(m.partial);

@@ -8,6 +8,8 @@
         "jsxImportSource": "preact",
         "types": ["node"],
         "strict": true,
+        "noUnusedLocals": true,
+        "noUnusedParameters": true,
         "skipLibCheck": true,
         "esModuleInterop": true,
         "forceConsistentCasingInFileNames": true,
@@ -15,5 +17,5 @@
         "allowImportingTsExtensions": true,
         "verbatimModuleSyntax": true
     },
-    "include": ["server", "client/src", "shared"]
+    "include": ["server", "client/src", "shared", "test", "vitest.config.ts"]
 }

@@ -18,6 +18,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { errorMessage } from "../shared/errors.ts";
 import type { UsageLimit, UsageResponse } from "../shared/protocol.ts";
 
 const ENDPOINT = "https://api.anthropic.com/api/oauth/usage";
@@ -75,7 +76,7 @@ async function fetchUsage(): Promise<UsageResponse> {
             }
         });
     } catch (e) {
-        return { limits: [], fetchedAt, error: `Could not reach the usage endpoint: ${e instanceof Error ? e.message : String(e)}` };
+        return { limits: [], fetchedAt, error: `Could not reach the usage endpoint: ${errorMessage(e)}` };
     }
 
     if (res.status === 429) {
